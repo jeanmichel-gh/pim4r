@@ -15,9 +15,44 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/develop-pim4r' }}
 
 jobs:
+  # The interop tier: the wire checks against FRR's pimd, natively, in
+  # network namespaces. Root. PIM4R_REQUIRE_FRR makes a run that cannot
+  # start FRR fail rather than omit. Step 2's Hello check is the first.
+  interop:
+    name: interop (root, FRR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq frr iproute2
+      # Ubuntu enforces an AppArmor profile for pimd that allows only
+      # FRR's default paths, so pimd cannot run under the lab's
+      # pathspace. The runner is thrown away after the job. As bfd4r's CI
+      # does for bfdd.
+      - name: Unload the pimd AppArmor profile
+        run: |
+          if [ -f /etc/apparmor.d/pimd ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/pimd
+            echo "pimd profile unloaded"
+          fi
+          sudo grep '^pimd ' /sys/kernel/security/apparmor/profiles || echo "pimd not confined"
+      - name: The Hello wire check, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/hello_wire_test.rb
+      # What FRR this job ran (routescope protocol-conventions.md,
+      # amendment 1's rule 5): native FRR's version, and any FRR image
+      # with its digest. Images stay named by tag.
+      - name: FRR that ran
+        if: always()
+        run: |
+          docker images --digests --format '{{.Repository}}:{{.Tag}} {{.Digest}}' 2>/dev/null | grep -i frr || echo "no FRR image"
+          dpkg-query -W -f='native frr ${Version}\n' frr 2>/dev/null || echo "no native FRR"
+
   # The unit tier. Branch protection requires each of ruby 3.2 to 4.0
-  # on master and develop-pim4r. The interop tier, against FRR's pimd, comes
-  # with pim-sm.md's step 2, the first wire check.
+  # on master and develop-pim4r.
   ruby:
     name: ruby ${{ matrix.ruby }}
     runs-on: ubuntu-latest
