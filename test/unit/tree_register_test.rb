@@ -147,9 +147,11 @@ class TreeRegister_Test < Test::Unit::TestCase
   end
 
   # The shared tree's members put eth1 in inherited_olist(S,G), but
-  # (S,G) is not Joined upstream: the packet starts no timer. Starting
-  # it would switch to the SPT, which is CheckSwitchToSpt's, in 3f.
+  # (S,G) is not Joined upstream: the packet starts no timer by 4.2's
+  # Keepalive rules. With the infinite threshold, CheckSwitchToSpt
+  # starts none either (tree_forward_test.rb has the other policy).
   def test_data_on_the_rp_tree_starts_no_keepalive_timer
+    setup(spt_switch: :never)
     @tree.local_include('eth1', G)
     @tree.refresh(5)
     assert_equal ['eth1'], @tree.inherited_olist('10.8.1.1', G)

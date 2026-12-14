@@ -134,8 +134,10 @@ pim/tree.rb         PIM::Tree: the Tree Information Base (4.1), what
                     a Join/Prune does to it, its timers, the macros of
                     4.1.5, RPF', and the Join/Prunes it sends upstream;
                     the DR's Registers and the RP's answer (4.4), the
-                    Asserts (4.6), and from data (4.2) the Keepalive
-                    Timer, Update_SPTbit and the Assert it starts
+                    Asserts (4.6), and 4.2's data rules: the Keepalive
+                    Timer, Update_SPTbit, the RPF check with
+                    CheckSwitchToSpt, the Assert a packet starts, and
+                    the olist it is forwarded on
 pim/tree/           the machines Tree holds: downstream.rb, Figures 2
                     to 4 (4.5.1 to 4.5.3); upstream.rb, Figures 5 to 7
                     (4.5.4 to 4.5.7); register.rb, Figure 1 (4.4.1) and
@@ -156,12 +158,15 @@ igmp/               IGMP, after PIM-SM's step 5 (igmp.md)
 exe/                the programs
 test/unit/          the unit tier: one test file per source file
 test/unit/docs/     tests that hold docs/ to the code
-test/functional/    the functional tier: programs in one process
+test/functional/    the functional tier: programs in one process;
+                    section_three_test.rb, RFC 7761 section 3 on Net
 test/interop/       the interop tier: against FRR's pimd, root. lab.rb
                     runs FRR natively or from its image; hello_peer.rb
                     is our side, Neighbors and Tree on a raw socket
 test/kernel/        step 0's measurements of the kernel, root
-test/support/       helpers for the tests
+test/support/       helpers for the tests; net.rb, Net: routers, each a
+                    Tree and its Neighbors, on LANs in memory, on a
+                    manual clock, every message encoded and parsed
 test/fixtures/      captures of FRR's pimd and pim6d, and record-frr.sh,
                     which records them
 docs/               building-objects.md, then daemon.md, sim.md,
@@ -339,6 +344,7 @@ repository:
 bundle exec ruby test/run_unit.rb
 bundle exec ruby --enable-frozen-string-literal test/run_unit.rb
 for f in $(find test/unit -name '*_test.rb'); do bundle exec ruby -I. "$f" > /dev/null || echo "$f"; done
+bundle exec ruby test/run_functional.rb
 ```
 
 The interop tier, as root:
@@ -447,7 +453,7 @@ joins.
 | 0. The kernel's contracts, measured in namespaces, each script kept as a test | Not started |
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
-| 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3 |
+| 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | Not started |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
@@ -489,4 +495,10 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   with the owner's word; `develop-pim4r`'s push run green.
 - 2026-12-14: step 3e, the (S,G) and (*,G) Assert machines, the assert
   macros and metrics, Update_SPTbit and 4.2's data-triggered Assert,
-  and the Assert wire check both ways, opened as #10.
+  and the Assert wire check both ways, opened as #10; merged the same
+  day, with the owner's word; `develop-pim4r`'s push run green.
+- 2026-12-14: step 3f, CheckSwitchToSpt, the forwarding decision of
+  4.2, a policy that may change at run time, and section 3 as the
+  first functional tests, on `Net`, opened as #11. It adds no message,
+  so no wire check: the SPT switch with FRR upstream is step 4's
+  mixed-vendor forwarding test.
