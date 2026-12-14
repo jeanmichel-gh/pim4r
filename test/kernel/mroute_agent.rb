@@ -22,7 +22,7 @@
 
 require 'json'
 require 'io/wait'
-require 'pim/mroute'
+require 'pim4r'
 
 # The router's side of the kernel tests: a PIM::Mroute in this
 # namespace, driven by JSON lines on stdin, one answer per line on
@@ -35,15 +35,20 @@ require 'pim/mroute'
 #   {"do":"upcalls","seconds":2,"max":1}   the upcalls read in that time
 #   {"do":"counts","source":S,"group":G}
 #   {"do":"init_again","table":null}       MRT_INIT on a second socket
+#   {"do":"assert","on":true}              MRT_ASSERT
+#   {"do":"pim_listen"}                    a raw protocol 103 socket
+#   {"do":"pim_read","seconds":1}          the PIM messages it read
 $stdout.sync = true
 m = nil
+pim = nil
 t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 clock = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0 }
 
 answer = lambda do |c|
   case c['do']
   when 'start'
-    m = PIM::Mroute.new(table: c['table']).start(pim: c.fetch('pim', true), assert: c.fetch('assert', false))
+    m = PIM::Mroute.new(table: c['table']).start(pim: c.fetch('pim', true), assert: c.fetch('assert', false),
+                                                  wrvifwhole: c.fetch('wrvifwhole', false))
     { version: m.version }
   when 'vif'
     vif = if c['register']
@@ -74,6 +79,25 @@ answer = lambda do |c|
     { upcalls: got }
   when 'counts'
     { counts: m.counts(c['source'], c['group'])&.to_h }
+  when 'assert'
+    m.assert = c['on']
+    {}
+  when 'pim_listen'
+    pim = Socket.new(:INET, :RAW, PIM::Codec::PROTOCOL)
+    {}
+  when 'pim_read'
+    stop = clock.call + c['seconds']
+    got = []
+    while (left = stop - clock.call).positive?
+      next unless pim.wait_readable(left)
+
+      bytes, from = pim.recvfrom(65_535)
+      ihl = (bytes.getbyte(0) & 0x0f) * 4
+      msg = PIM::Message.new(bytes.byteslice(ihl..))
+      got << { from: from.ip_address, dst: PIM::Mroute.addr(bytes.byteslice(16, 4)), type: msg.class.name.split('::').last,
+               null: msg.respond_to?(:null?) ? msg.null? : nil }
+    end
+    { pim: got }
   when 'init_again'
     begin
       PIM::Mroute.new(table: c['table']).start

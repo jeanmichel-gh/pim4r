@@ -151,6 +151,9 @@ class Mroute_Test < Test::Unit::TestCase
     m = Mroute.new(s).start(pim: false)
     assert_equal [Mroute::MRT_INIT, Mroute::MRT_PIM, Mroute::MRT_ASSERT], s.set.map { _1[1] }
     assert_equal [0].pack('i'), s.set[1][2]
+    s2 = FakeSocket.new
+    Mroute.new(s2).start(wrvifwhole: true)
+    assert_equal [Mroute::IGMPMSG_WRVIFWHOLE].pack('i'), s2.set[1][2]
     m.del_mfc('10.1.0.2', '239.1.1.1')
     m.del_vif(4)
     m.stop

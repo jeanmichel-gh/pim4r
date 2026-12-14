@@ -55,9 +55,11 @@ class Netns
     sh "ip netns add #{name(ns)}"
     @made << ns
     run(ns, 'ip link set lo up')
-    # A new namespace takes the host's IPv4 settings (Ubuntu's runner
-    # has rp_filter 2), and a host with no route back to a source
-    # would drop its multicast. The tests route nothing by RPF here.
+    # A new namespace takes the host's IPv4 settings. GitHub's Ubuntu
+    # runner has rp_filter 2, loose reverse-path filtering, which drops
+    # a packet whose source has no route back on any interface: these
+    # namespaces' multicast from a source they cannot reach. The tests
+    # route nothing by RPF here.
     run(ns, 'sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0')
   end
 
@@ -90,6 +92,33 @@ class Netns
     ensure
       stdin.close unless stdin.closed?
       Process.kill('TERM', wait.pid) rescue nil # rubocop:disable Style/RescueModifier
+    end
+  end
+
+  # The router's agent, test/kernel/mroute_agent.rb, in namespace ns:
+  # yields a lambda that sends it a command and answers its reply.
+  def agent(ns)
+    ruby(ns, 'test/kernel/mroute_agent.rb') do |stdin, stdout|
+      yield(lambda do |**c|
+        stdin.puts(JSON.generate(c))
+        JSON.parse(stdout.gets)
+      end)
+    end
+  end
+
+  # count UDP packets from source to group, sent in namespace ns, every
+  # interval seconds, numbered from first; waits for the last.
+  def send_data(ns, source, group, count, first, interval = 0.05)
+    run(ns, "#{RbConfig.ruby} #{ROOT}/test/kernel/send.rb #{source} #{group} #{count} #{interval} #{first}")
+  end
+
+  # A receiver of group on address in namespace ns for seconds, while
+  # the block runs; answers the numbers it got.
+  def receiving(ns, address, group, seconds)
+    ruby(ns, 'test/kernel/receive.rb', address, group, seconds.to_s) do |_in, out|
+      JSON.parse(out.gets)
+      yield
+      return JSON.parse(out.gets)['seqs']
     end
   end
 

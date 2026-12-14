@@ -62,30 +62,18 @@ class KernelMroute_Test < Test::Unit::TestCase
     @net&.stop
   end
 
-  def router
-    @net.ruby(:r, 'test/kernel/mroute_agent.rb') do |stdin, stdout|
-      @ask = lambda do |c|
-        stdin.puts(JSON.generate(c))
-        JSON.parse(stdout.gets)
-      end
+  def router(&)
+    @net.agent(:r) do |ask|
+      @ask = ask
       yield
     end
   end
 
-  def ask(**c) = @ask.call(c)
+  def ask(**c) = @ask.call(**c)
 
-  def send_packets(count, first, interval = 0.05)
-    @net.run(:src, "#{RbConfig.ruby} #{Netns::ROOT}/test/kernel/send.rb #{S} #{G} #{count} #{interval} #{first}")
-  end
+  def send_packets(count, first) = @net.send_data(:src, S, G, count, first)
 
-  # A receiver in rcv for seconds; answers the sequence numbers it got.
-  def receiving(seconds)
-    @net.ruby(:rcv, 'test/kernel/receive.rb', '10.2.0.2', G, seconds.to_s) do |_in, out|
-      JSON.parse(out.gets)
-      yield
-      return JSON.parse(out.gets)['seqs']
-    end
-  end
+  def receiving(seconds, &) = @net.receiving(:rcv, '10.2.0.2', G, seconds, &)
 
   def test_the_controller_the_vifs_and_the_upcalls
     router do
