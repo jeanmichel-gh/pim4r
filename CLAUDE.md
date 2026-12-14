@@ -38,6 +38,15 @@ pim4r is built on a long-lived `develop-pim4r` branch, as rip4r and
 eigrp4r are (routescope `docs/design/develop-branch.md`, approved
 2026-12-14).
 
+**Only the merge target differs.** A topic into `develop-pim4r` meets
+every rule a topic into `master` meets in the other protocol
+repositories (the owner, 2026-12-14): a `claude/<topic>` branch and a
+pull request; one commit per topic, with its tests and documents; the
+full suite run and CI green before merging; a fix with a test that
+failed before it; `protocol-conventions.md` and its interop stages;
+merge commits, never a squash. Nothing is relaxed because the branch
+is not `master`.
+
 - `master` holds what the other repositories may use: routescope's
   pins, vm-update, `:latest` images. `develop-pim4r` holds PIM-SM while
   it is built. It was cut from `master`'s first commit.
