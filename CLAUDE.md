@@ -1,0 +1,376 @@
+# CLAUDE.md
+
+A guide for AI agents working on pim4r. Read it before changing
+anything.
+
+## What this is
+
+pim4r is a pure Ruby library to build, parse and check PIM-SM (RFC
+7761) with its Bootstrap Router (RFC 5059), and later IGMP's router
+side (RFC 9776, 2236, 4604). It is for routing labs and protocol tests,
+as bgp4r scripts BGP peers and bfd4r BFD. Its runtime needs only Ruby
+and its default gems.
+
+Programs will be built on the library:
+
+| Program | What it is |
+| --- | --- |
+| `pim4rd` | a PIM-SM router: neighbors and the DR, the trees, the register tunnel, asserts, the RP; it drives the kernel's multicast forwarding (VIFs, the MFC, upcalls) |
+| `pim4r-cli` | `pim4rd`'s client, over its socket |
+| `pim4r-sim` | an injector and fault source, over HTTP: crafted messages and misbehaving neighbors |
+| `pim4r capture` | PIM and IGMP dissected for routescope's packet pane, one frame at a time |
+
+It is one of the owner's routing repositories, with bgp4r, ospfv2,
+isis, bfd4r, vtep4r, ldp4r, rip4r, eigrp4r and datalink-socket.
+routescope, the web console for their labs, will read `pim4rd`.
+Neither program knows routescope exists.
+
+The design is routescope's `docs/design/pim-sm.md`, approved
+2026-12-08, with `docs/design/igmp.md` for IGMP, approved 2026-12-09.
+It is built to routescope's `docs/design/protocol-conventions.md`, the
+one way to build a protocol across the repositories, with its
+amendments 1 and 2. When this file does not say, do what those say,
+then what rip4r, bfd4r and ldp4r do, then bgp4r and vtep4r.
+
+## Branches
+
+pim4r is built on a long-lived `develop-pim4r` branch, as rip4r and
+eigrp4r are (routescope `docs/design/develop-branch.md`, approved
+2026-12-14).
+
+- `master` holds what the other repositories may use: routescope's
+  pins, vm-update, `:latest` images. `develop-pim4r` holds PIM-SM while
+  it is built. It was cut from `master`'s first commit.
+- **The long branch is named for its repository**, `develop-pim4r`, so
+  it is never taken for another protocol's (the owner, 2026-12-14).
+- **A topic is a `claude/<topic>` branch, and its pull request's base
+  is `develop-pim4r`**, never `master`.
+  `gh pr create --base develop-pim4r`.
+- Update a topic branch by rebasing on `origin/develop-pim4r` and
+  pushing with `--force-with-lease`. Never merge `develop-pim4r` into
+  it.
+- Every merge is a merge commit. The repository allows nothing else.
+- CI runs on pull requests into either branch, and on pushes to both.
+  Both branches require its checks and cannot be deleted. No review is
+  required. `master` refuses a force push; `develop-pim4r` takes one,
+  for the rebase below, and only for that.
+- **`develop-pim4r` is rebased onto `master`** whenever `master` has
+  moved, and before the merge into `master`, keeping each topic's merge
+  commit (develop-branch.md, rule 8):
+
+  ```sh
+  git config rerere.enabled true
+  git fetch origin
+  git switch develop-pim4r && git reset --hard origin/develop-pim4r
+  git rebase --rebase-merges origin/master
+  git push --force-with-lease=develop-pim4r:origin/develop-pim4r origin develop-pim4r
+  ```
+
+  Merges into `develop-pim4r` wait while it is done. Open topic
+  branches are rebased after it, with
+  `git rebase --onto origin/develop-pim4r OLD_DEVELOP claude/TOPIC`.
+  It rewrites every SHA on the branch: name its commits by pull
+  request, not by SHA. `master` never takes a merge from
+  `develop-pim4r` but the one below, and `develop-pim4r` never takes
+  one from `master`.
+- **`develop-pim4r` merges into `master`** when PIM-SM's first version
+  is finished, by one pull request with a merge commit, listing the
+  topics it carries. Until the owner says otherwise, finished is
+  `pim-sm.md`'s steps 0 to 7, all that comes before routescope's
+  integration, as rip4r's merge comes before its step 7. `develop-pim4r`
+  stays for IGMP (`igmp.md`) and FRR's behaviour (step 10), and merges
+  again after them.
+- routescope's integration (`pim-sm.md`'s step 8) waits for the merge
+  into `master`: a routescope pin must be reachable from upstream
+  `master`. An image of `develop-pim4r` on ospflab is a branch image,
+  `pim4r:SHORTSHA`, from
+  `~/routescope/tools/vm-build pim4r develop-pim4r --for PURPOSE`.
+
+### What to record, to judge the model
+
+Kept in "Where the work is going", below, as the work goes:
+
+- each merge into `develop-pim4r`, its date and pull request;
+- any time `develop-pim4r` went red after a topic merged green;
+- each rebase of `develop-pim4r` onto `master`, its conflicts, and the
+  topic branches rebased after it;
+- any pull request opened against `master` by mistake;
+- at the merge into `master`: the days since the cut, its commits and
+  lines, and whether its review found anything the topics' reviews
+  had not.
+
+## Layout
+
+What is built so far is marked in "Where the work is going". The
+layout as the design has it:
+
+```
+pim4r.rb            the entry point: requires the whole library
+pim/version.rb      PIM::VERSION
+pim/codec.rb        PIM::Codec: the field helpers and the checksum
+pim/address.rb      the encoded unicast, group and source addresses
+                    (RFC 7761 4.9.1)
+pim/message.rb      PIM::Message: the header and the registry of types
+                    (4.9)
+pim/hello.rb        Hello and its options (4.9.2)
+pim/...             one file per message type: Register, Register-Stop,
+                    Join/Prune, Assert, Bootstrap, C-RP-Adv
+pim/validation.rb   PIM::Validation: the receive rules, by finding
+pim/neighbors.rb    PIM::Neighbors: Hellos and the DR (4.3)
+pim/tree/           PIM::Tree: the nine machines and the macros
+pim/rp_set.rb       PIM::RpSet: static RPs, the BSR's set, the hash (4.7)
+pim/bsr.rb          PIM::Bsr (RFC 5059)
+pim/mroute.rb       PIM::Mroute: the kernel's VIF and MFC structures
+pim/fault.rb        PIM::Fault: the catalog of crafted messages
+pim/behaviour.rb    PIM::Behaviour: neighbors that misbehave over time
+pim/runtime/        the clock and the scheduler, as bfd4r's
+pim/daemon/         pim4rd and pim4r-cli
+pim/sim/            pim4r-sim
+igmp/               IGMP, after PIM-SM's step 5 (igmp.md)
+exe/                the programs
+test/unit/          the unit tier: one test file per source file
+test/unit/docs/     tests that hold docs/ to the code
+test/functional/    the functional tier: programs in one process
+test/interop/       the interop tier: against FRR's pimd, root
+test/kernel/        step 0's measurements of the kernel, root
+test/support/       helpers for the tests
+test/fixtures/      captures of FRR's pimd
+docs/               building-objects.md, then daemon.md, sim.md,
+                    capture.md, fault-matrix.md
+```
+
+## Conventions
+
+- **Building and encoding are never validated, and that is a feature.**
+  This library is for negative testing. It must put on the wire any
+  version, type, checksum, address family, mask or option, so a real
+  PIM can be watched handling them. Never add a check to a constructor,
+  to `encode` or to `to_hash` that refuses something merely invalid.
+  - Validation lives in one place, `pim/validation.rb`, and runs only
+    on what was received. Each finding has its name, its section and
+    the action the RFC asks for.
+  - A constructor may refuse only what it cannot represent at all, such
+    as a holdtime above 65535, since the alternative is silently
+    sending another value.
+- **Keep what you cannot read, and write it back.** An unknown type,
+  option or address family is kept with its octets. A length that lies
+  is kept as it came. `encode` gives back what arrived, byte for byte.
+- **The checksum** (`pim-sm.md`, "The checksum's contract"): `encode`
+  is the one way to bytes and takes `src:` and `dst:`. A checksum given
+  or parsed is written as it is. Over IPv4 a missing one is computed
+  from the message: the whole message, or a Register's first 8
+  octets. Over IPv6 it needs the pseudo-header's addresses, and
+  `encode` refuses without them. `parse` never judges the checksum;
+  the receiver asks `checksum_ok?`.
+- **Every class is built four ways:** from field values, a hash, its
+  wire bytes or another instance. `encode` returns wire bytes,
+  `to_hash` a hash that round trips through `new`, `to_s` tcpdump's
+  form where it has one. `docs/building-objects.md` is the guide, and
+  a test runs it.
+  - **A String is always wire bytes.** A field that is a String goes in
+    a hash.
+  - **A constructor does not consume its String.** It reads with
+    `byteslice`, never `slice!`.
+- **Every codec class has an entry in `test/unit/to_hash_catalog.rb`.**
+  A test finds the classes in the code and fails on one without.
+- **Tests check round trips** against real captures where there is one.
+  One test file per source file, with the same name and `_test.rb`.
+- **Every Validation rule has a test named for it.** A test fails on a
+  rule without one.
+- **Runtime gems: none.** `json`, `socket`, `ipaddr` and `yaml` ship
+  with Ruby. A gem needs a reason in the pull request.
+- **One thread owns the protocol state.** Socket readers and the API
+  only hand work to it.
+- Do not redefine methods of standard library classes.
+- Do not mutate string literals. CI runs with
+  `--enable-frozen-string-literal`. An octet buffer is `String.new`,
+  which is binary, never `+''`.
+- Two space indent.
+- A new Ruby file starts with the GPL header of `pim/message.rb`, with
+  "This file is part of PIM4R". The license for now is GPL 3 or later,
+  until the owner reviews the licenses of all the repositories
+  together.
+
+## Time and execution
+
+As isis and bfd4r (routescope `docs/design/protocol-conventions.md`,
+part 8):
+
+- **Protocol code never reads the system clock and never sleeps.**
+  `PIM::Neighbors`, `PIM::Tree` and `PIM::Bsr` are told the time with
+  each call and answer with what to send, when, and the forwarding
+  entries to set; they keep no thread, socket or clock.
+- Time is seconds as a Float, on a monotonic clock.
+- Randomness is injected, so a test with a seed runs the same every
+  time. PIM needs it: the triggered Hello's 0 to 5 s (4.3.1), the
+  Register-Stop Timer's 25 to 85 s (4.4.1), the BSR's override
+  (RFC 5059 3.1).
+- A time guard test scans `pim/` for `Time.now`,
+  `Process.clock_gettime` and `sleep`. Only `pim/runtime/clock.rb` may
+  read the system clock.
+
+## The kernel
+
+From the design (`pim-sm.md`, "What exists" and "The daemon"):
+
+- The kernel forwards the multicast packets; `pim4rd` only tells it
+  where, through a raw IGMP socket: `MRT_INIT`, a VIF per interface and
+  the register VIF (`pimreg`), MFC entries, and the upcalls
+  (`NOCACHE`, `WRONGVIF`, `WHOLEPKT`).
+- **One multicast routing controller per table.** A second `MRT_INIT`
+  in a namespace fails with `EADDRINUSE`. So `pim4rd` cannot share a
+  namespace's table with FRR's `pimd`, and IGMP's router side lives in
+  `pim4rd`.
+- Three contracts with the kernel are measured in step 0 before the
+  daemon is built: a Register at the RP, the first native packet in
+  the switch to the SPT, and the MRIB's preference and metric. The SPT
+  bit is never set on a guess.
+- `pim4rd` does not route unicast. It reads the kernel's routes by
+  netlink for its RPF checks.
+
+## Other daemons are for interop
+
+FRR's `pimd` is what pim4r is tested against, in the wire tests, the
+mixed-vendor tests and routescope's labs. It does not replace it.
+Released FRR only, never FRR built from master: the runner's Ubuntu
+package in CI, and `quay.io/frrouting/frr:10.7.1` on ospflab.
+
+## Interop in stages, and receive policies
+
+routescope's `docs/design/protocol-conventions.md`, amendments 1 and 2
+(approved 2026-12-08, routescope #519), hold in every protocol
+repository:
+
+- **Wire interop while a feature is built.** One small required test
+  in `test/interop` for each step that adds messages: each side parses
+  what the other sends. Hello and the DR (step 2); Join/Prune;
+  Register, Null-Register and Register-Stop; Assert (step 4); Bootstrap
+  and C-RP-Adv (step 5).
+- **Correctness from our own tests**: the catalog, the test tiers, our
+  own router in namespaces. FRR is not the reference.
+- **The required gate.** Every interop test already in CI stays. Each
+  forwarding claim has one required mixed-vendor test, `pim4rd` and
+  FRR in one topology: RFC 7761 section 3's three phases both ways, an
+  assert between them, the SPT switch with FRR upstream, RP failover
+  through FRR's BSR.
+- **FRR's behaviour last.** The fault matrix's FRR column is step 10,
+  after the gate; it may be deferred or skipped. Our own receiver's
+  column is required. What this finds in FRR is recorded, not chased.
+- **What ran is recorded**: each CI job prints the version of native
+  FRR, and the digest of each FRR image it pulls. Images stay named by
+  tag.
+- **Receive policies** keep decoding, a finding's disposition and
+  permission to change state apart. `:rfc` and `:lenient` change
+  protocol state the same way; `:lenient` only logs and captures more.
+  `:strict` escalates a finding only where its rule allows a choice;
+  each finding in `pim/validation.rb` says whether it may.
+
+## Running tests
+
+```sh
+bundle exec ruby test/run_unit.rb
+bundle exec ruby --enable-frozen-string-literal test/run_unit.rb
+```
+
+The interop tier comes with step 2. A case there omits without FRR
+unless `PIM4R_REQUIRE_FRR` is set; CI sets it.
+
+## Rules for agents
+
+- Work on a branch named `claude/<short-topic>`, **into
+  `develop-pim4r`** ("Branches", above). Never push to `master` or
+  `develop-pim4r`.
+- Do not stack a pull request on another one's branch.
+- One topic per pull request. Small diffs.
+- Run the full unit suite before opening a pull request. All tests
+  must pass.
+- New behaviour needs a test. A fix needs a test that failed before it.
+  **Check that the proof proved something:** break the code on
+  purpose and see the test fail. Commit before you break it.
+- Nothing is merged without the owner's explicit word.
+- Larger work starts with a design in routescope's `docs/design/`,
+  approved by the owner before any code.
+- Cite the RFC section in a comment when you write wire format logic.
+  Open the RFC and check the section against its text. Never cite from
+  memory. The RFCs are in routescope's `specs/rfc/`.
+- Measure rather than recall: what a router sends, what tcpdump prints,
+  what the kernel answers.
+- Work out what the code was built to do before concluding it is
+  wrong. Say "I do not know why this is like this" until you know.
+- Do not delete or weaken a test to make a change pass.
+- If you find a bug you are not fixing, list it in the pull request.
+- Keep this file true in the pull request that makes it false.
+- Nothing about routescope's cloud plans goes in this repository: not
+  its documents, this file, branches, commits or pull requests. It is
+  public.
+- Write in plain, short sentences: code comments, documents, pull
+  requests.
+
+## Sharing ospflab with other sessions
+
+Many sessions work on ospflab at once, each on its own topic. These
+rules keep one from undoing another's work: rebuilding an image under a
+lab, stopping a gate halfway, editing a lab's files. The reasons are in
+routescope's `docs/design/shared-vm.md` (approved 2026-11-22).
+
+1. **An image tagged `:latest` is master.** `~/routescope/tools/vm-update.sh`
+   builds it from master. To run a branch or a commit, `develop-pim4r`
+   included, build it under its own tag, `NAME:SHORTSHA`, with
+   `~/routescope/tools/vm-build REPO REF --for PURPOSE`, and remove it with
+   `--rm` when its runs are done (routescope `docs/vm-build.md`). Never
+   build `NAME:latest` from a branch.
+2. **The checkouts in `~` stay on main or master.** vm-update pulls them.
+   Branch work happens in worktrees, never in `~/REPO`.
+3. **Do not edit `~/labs`.** To run a lab on another image or with other
+   files, `routescope-labs fork LAB NAME` copies it to `~/labs/local/NAME`
+   under a lab name of its own, so its containers do not collide with the
+   original's. Edit the copy, and `routescope-labs retire NAME` when done.
+4. **Take the VM's lock around what disturbs others**,
+   `~/routescope/tools/vm-lock` (routescope `docs/vm-lock.md`):
+   - `exclusive` to restart Docker or routescope, or to stop or redeploy
+     a lab you did not start. vm-update takes it itself.
+   - `shared` for a gate or a scenario run.
+
+   Run it as the VM's user, with `sudo` inside the command. It waits up
+   to 15 minutes; when it gives up (exit 75), ask the user before trying
+   again.
+5. **A gate's containers have the names of routescope's copy of its
+   lab**, `clab-LAB-NODE`. Until the gates run under a name of their own,
+   stop routescope's copy through routescope before a gate, and start it
+   again after, both under the lock.
+6. **A lab run outside routescope** (one only on a branch, deployed by
+   hand) is named in `~/vm-changes.md`, with the folder it came from.
+7. **Each entry in `~/vm-changes.md` names the session** that made it.
+
+On ospflab, the AppArmor profiles of some FRR daemons are loaded. Any
+AppArmor change needs the owner's word; run FRR from its image there.
+
+## Where the work is going
+
+The steps are in routescope's `docs/design/pim-sm.md`, "Work". Each is
+a pull request with its tests, into `develop-pim4r`. The first
+milestone, steps 0 to 4, is IPv4 forwarding with static RPs and static
+joins.
+
+| Step | Status |
+| --- | --- |
+| 0. The kernel's contracts, measured in namespaces, each script kept as a test | Not started |
+| 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Not started |
+| 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Not started |
+| 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | Not started |
+| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | Not started |
+| 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
+| 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
+| 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
+| `develop-pim4r` into `master` | After step 7 |
+| 8. routescope: the integration, then its views | Waits for the merge into `master` |
+| 9. pim-lab and pim-frr | Not started |
+| IGMP, `igmp.md`'s steps 1 to 4 | After step 5 |
+| 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
+
+Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
+Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
+
+### The develop-pim4r branch, as it goes
+
+- 2026-12-14: `develop-pim4r` cut from `master`'s first commit.
