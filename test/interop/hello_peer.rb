@@ -32,6 +32,18 @@
 #              no socket and no router, where this router is the DR
 #   script     [{"at": seconds, "include" or "clear": {"group", "source"}}]
 #              membership changes on the receiver LAN
+#   register_suppression, register_probe
+#              Tree's Register_Suppression_Time and Register_Probe_Time
+#   traffic    {"interface", "source", "group", "every", "from", "to"}:
+#              a packet every "every" seconds from "from" to "to". On
+#              the receiver LAN, a source there, given to Tree as data
+#              and, while it says so, encapsulated in a Register; on
+#              another interface, a UDP packet sent from "source", a
+#              host's address there, to "group", TTL 8
+#
+# Registers and Register-Stops received go to Tree too, and what Tree
+# answers unicast is sent to its destination. The kernel picks the IP
+# source of what is sent: our address on the interface.
 #
 # Run by test/interop/lab.rb, as root:
 #
@@ -54,7 +66,17 @@ address = conf.fetch('address')
 group = '224.0.0.13'
 
 $stdout.sync = true
-def out(h) = puts(JSON.generate(h))
+# Binary strings, a Register's packet, as hex, so JSON can carry them.
+def plain(v)
+  case v
+  when Hash then v.transform_values { plain(_1) }
+  when Array then v.map { plain(_1) }
+  when String then v.encoding == Encoding::BINARY ? PIM::Codec.hex(v) : v
+  else v
+  end
+end
+
+def out(h) = puts(JSON.generate(plain(h)))
 def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
 sock = Socket.new(:INET, :RAW, PIM::Codec::PROTOCOL)
@@ -79,7 +101,10 @@ if conf['rp']
   mrib = PIM::Mrib.new
   conf.fetch('routes', []).each { mrib.add(_1['prefix'], interface: _1['interface'], next_hop: _1['next_hop']) }
   tree = PIM::Tree.new(rp_set: rps, mrib: mrib, period: conf.fetch('jp_period', PIM::Tree::T_PERIODIC),
-                       random: Random.new(conf.fetch('seed', 1)))
+                       random: Random.new(conf.fetch('seed', 1)),
+                       register_suppression_time: conf.fetch('register_suppression',
+                                                             PIM::Tree::REGISTER_SUPPRESSION_TIME),
+                       register_probe_time: conf.fetch('register_probe', PIM::Tree::REGISTER_PROBE_TIME))
   tree.add_interface(n)
   if receiver
     r = PIM::Neighbors.new(interface: receiver['interface'], address: receiver['address'], random: Random.new(2))
@@ -93,6 +118,9 @@ act = lambda do |actions|
     if a.is_a?(PIM::Neighbors::Send) || a.is_a?(PIM::Tree::Send)
       sock.send(a.message.encode(src: a.src, dst: group), 0, dst)
       out(sent: a.message.to_shex, src: a.src)
+    elsif a.is_a?(PIM::Tree::Unicast)
+      sock.send(a.message.encode, 0, Socket.sockaddr_in(0, a.dst))
+      out(sent: a.message.to_shex, src: a.src, dst: a.dst)
     else
       out(event: a.class.name.split('::').last, text: a.to_s)
     end
@@ -103,6 +131,37 @@ end
 
 start = now
 script = conf.fetch('script', []).sort_by { _1['at'] }
+traffic = conf['traffic']
+udp = nil
+if traffic && traffic['interface'] != receiver&.fetch('interface')
+  udp = Socket.new(:INET, :DGRAM)
+  udp.setsockopt(:SOCKET, :BINDTODEVICE, traffic['interface'])
+  udp.bind(Socket.sockaddr_in(0, traffic['source']))
+  udp.setsockopt(:IP, :MULTICAST_IF, IPAddr.new(traffic['source']).hton)
+  udp.setsockopt(:IP, :MULTICAST_TTL, [8].pack('i'))
+end
+next_packet = traffic && start + traffic.fetch('from', 0)
+
+# An IPv4 UDP packet from s to g, TTL 8, as the DR would encapsulate it.
+def packet(s, g)
+  head = [0x45, 0, 32, 0, 0, 8, 17, 0].pack('CCnnnCCn').b << IPAddr.new(s).hton << IPAddr.new(g).hton
+  head[10, 2] = [PIM::Codec.checksum(head)].pack('n')
+  head << [5000, 5000, 12, 0].pack('nnnn') << 'data'
+end
+
+send_packet = lambda do |t|
+  if udp
+    udp.send('data', 0, Socket.sockaddr_in(5000, traffic['group']))
+    out(event: 'Traffic', text: "#{traffic['source']} -> #{traffic['group']} on #{traffic['interface']}")
+  else
+    act.call(tree.receive_data(source: traffic['source'], group: traffic['group'],
+                               interface: traffic['interface'], now: t))
+    u = tree.encapsulate(packet(traffic['source'], traffic['group']))
+    act.call([u]) if u
+    out(event: 'Traffic', text: "#{traffic['source']} -> #{traffic['group']} on #{traffic['interface']}" \
+                                "#{u ? ', registered' : ''}")
+  end
+end
 
 # Reads until deadline, answering tick on time.
 run = lambda do |deadline|
@@ -119,7 +178,13 @@ run = lambda do |deadline|
       out(event: 'Script', text: "#{what} #{m['group']} #{m['source']}".strip)
       act.call(tree.refresh(t))
     end
-    wait = [deadline, n.next_due, tree&.next_due, script.first && start + script.first['at']].compact.min - now
+    if next_packet && next_packet <= t
+      send_packet.call(t)
+      next_packet += traffic['every']
+      next_packet = nil if traffic['to'] && next_packet > start + traffic['to']
+    end
+    wait = [deadline, n.next_due, tree&.next_due, script.first && start + script.first['at'], next_packet]
+           .compact.min - now
     next unless IO.select([sock], nil, nil, [wait, 0].max)
 
     data, = sock.recvfrom(65_535)
@@ -134,6 +199,8 @@ run = lambda do |deadline|
         checksum_ok: m.checksum_ok?(src: src, dst: to), findings: findings.map(&:to_s))
     act.call(n.receive(m, src: src, now: now)) if m.is_a?(PIM::Hello) && !PIM::Validation.discard?(findings)
     act.call(tree.receive_join_prune(m, interface: ifname, src: src, dst: to, now: now)) if tree && m.is_a?(PIM::JoinPrune)
+    act.call(tree.receive_register(m, src: src, dst: to, now: now)) if tree && m.is_a?(PIM::Register)
+    act.call(tree.receive_register_stop(m, src: src, dst: to, now: now)) if tree && m.is_a?(PIM::RegisterStop)
   end
 end
 
@@ -142,7 +209,8 @@ run.call(now + conf.fetch('seconds', 6))
 state = { dr: n.dr, i_am_dr: n.i_am_dr?, genid: n.genid,
           neighbors: n.neighbors.map { _1.to_h.except(:since, :expires) },
           downstream: tree&.downstream&.map { _1.except(:expiry, :prune_pending) },
-          upstream: tree&.upstream&.map { _1.except(:join_timer, :override_timer).merge(rpf: _1[:rpf]&.to_s) } }
+          upstream: tree&.upstream&.map { _1.except(:join_timer, :override_timer).merge(rpf: _1[:rpf]&.to_s) },
+          registers: tree&.registers&.map { _1.except(:register_stop_timer) } }
 out(state: state)
 act.call(n.stop(now))
 run.call(now + conf.fetch('after', 0))
