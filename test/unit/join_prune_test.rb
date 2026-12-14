@@ -105,7 +105,19 @@ class JoinPrune_Test < Test::Unit::TestCase
     a = JoinPrune::GroupSet.new(group: '239.1.1.1', joins: ['10.9.9.9'])
     [JoinPrune::GroupSet.new({ group: '239.1.1.1', joins: ['10.9.9.9'] }), JoinPrune::GroupSet.new(a.encode),
      JoinPrune::GroupSet.new(a)].each { assert_equal a, _1 }
-    assert_raise(ArgumentError) { JoinPrune::GroupSet.new(a.encode + "\x00".b) }
+  end
+
+  # Read alone, a group set keeps the octets after it and writes them
+  # back; a Join/Prune hands it only its own.
+  def test_a_group_set_read_alone_keeps_what_follows
+    a = JoinPrune::GroupSet.new(group: '239.1.1.1', joins: ['10.9.9.9'])
+    b = JoinPrune::GroupSet.new(a.encode + "\x00\x01".b)
+    assert_equal "\x00\x01".b, b.extra
+    assert_equal a.encode + "\x00\x01".b, b.encode
+    assert_equal "\x00\x01".b, b.to_hash[:extra]
+    assert_equal b, JoinPrune::GroupSet.new(b.to_hash)
+    jp = JoinPrune.new(JoinPrune.new(upstream: '10.0.0.1', groups: [b]).encode)
+    assert_equal '', jp.groups.last.extra
   end
 
   def test_ipv6_family_from_the_upstream

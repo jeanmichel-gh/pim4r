@@ -58,12 +58,14 @@ class ToHashCatalog_Test < Test::Unit::TestCase
   # Put in its container, an object keeps its octets, and the container
   # reads back the same from the wire: an address in an option, a
   # message or a group set; an option in a Hello; a group set in a
-  # Join/Prune; an RP in a range; a range in a Bootstrap.
+  # Join/Prune; an RP in a range; a range in a Bootstrap. A container
+  # hands each part only its own octets, so a part with extra octets,
+  # which only a part read alone has, is left out.
   def test_every_entry_keeps_its_octets_inside_a_container
     ToHashCatalog::ENTRIES.each do |klass, h|
       object = ToHashCatalog.build(klass, h)
       outer, at = ToHashCatalog.contain(object)
-      next if klass <= PIM::Message
+      next if klass <= PIM::Message || h.key?(:extra)
 
       assert_not_nil outer, "#{klass.name} has a container"
       octets = object.encode

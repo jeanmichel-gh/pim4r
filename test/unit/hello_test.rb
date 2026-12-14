@@ -66,4 +66,12 @@ class Hello_Test < Test::Unit::TestCase
   def test_empty_hello
     assert_equal '2000dfff', Hello.new.to_shex
   end
+
+  # The fragment of fewer than four octets that ends a Hello builds
+  # back from its hash.
+  def test_a_hello_fragment_builds_back_from_its_hash
+    hello = Message.new(['20000000000100020069abcd'].pack('H*'))
+    assert_equal({ type: nil, value: "\xab\xcd".b }, hello.to_hash[:options].last)
+    assert_equal hello.encode, Message.new(hello.to_hash).encode
+  end
 end

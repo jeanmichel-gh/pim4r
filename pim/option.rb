@@ -34,7 +34,8 @@ module PIM
   #
   # A value given as a String is the option's octets, kept as an
   # Option::Unknown under its type, whatever the type: so is an option
-  # read from the wire whose value is not the length its type has. A
+  # read from the wire whose value is not the length its type has.
+  # Octets past an option's length, read alone, are kept as extra:. A
   # length that says more than the message holds is kept as length:,
   # with the octets that were there.
   class Option
@@ -84,13 +85,18 @@ module PIM
         type, length = octets.unpack('nn')
         klass = REGISTRY[type]
         value = octets.byteslice(HEAD..)
-        klass && value.bytesize == length && klass.fits?(value) ? klass : Unknown
+        # Octets past length are the option's extra: a Hello never
+        # hands an option more than its length, but one read alone may
+        # have them.
+        klass && value.bytesize >= length && klass.fits?(value.byteslice(0, length)) ? klass : Unknown
       end
 
       def hash_class(h)
         type = h[:type]
-        raise ArgumentError, 'an option hash needs :type' if type.nil?
+        # A value given as octets is an Unknown under its type: nil, too,
+        # for the fragment of fewer than four octets that ends a Hello.
         return Unknown if h[:value].is_a?(String)
+        raise ArgumentError, 'an option hash needs :type' if type.nil?
         return NAMES.fetch(type) { raise ArgumentError, "unknown option #{type.inspect}" } if type.is_a?(Symbol)
 
         REGISTRY[type] || Unknown
@@ -130,8 +136,15 @@ module PIM
       value_octets.bytesize
     end
 
+    # Octets past the option, kept when it is read alone or built with
+    # extra:, and written back. A Hello hands each option its own octets
+    # only, so there an option has none.
+    def extra
+      @extra || String.new
+    end
+
     def encode
-      [type, @length || Codec.counted('option length', value_octets.bytesize, Codec::U16)].pack('nn').b << value_octets
+      [type, @length || Codec.counted('option length', value_octets.bytesize, Codec::U16)].pack('nn').b << value_octets << extra
     end
 
     def to_shex
@@ -141,6 +154,7 @@ module PIM
     def to_hash
       h = { type: name }.merge(value_hash)
       h[:length] = @length if @length
+      h[:extra] = extra unless extra.empty?
       h
     end
 
@@ -160,18 +174,33 @@ module PIM
 
     private
 
+    # A type's own value is its SIZE when it has one, else what length
+    # says, as far as the octets go. What follows it is kept as extra.
+    # Fewer octets than a SIZE cannot be that type: Option.new reads them
+    # as Unknown.
     def parse(octets)
+      raise ArgumentError, "too few octets for an option, #{octets.bytesize}" if octets.bytesize < HEAD
+
       _, length = octets.unpack('nn')
-      value = octets.byteslice(HEAD..)
-      @length = length == value.bytesize ? nil : length
-      parse_value(value)
+      body = octets.byteslice(HEAD..)
+      size = own_size(body, length)
+      raise ArgumentError, "a #{self.class.title} value is #{size} octets, got #{body.bytesize}" if body.bytesize < size
+
+      @length = length == size ? nil : length
+      @extra = body.byteslice(size..) if body.bytesize > size
+      parse_value(body.byteslice(0, size))
+    end
+
+    def own_size(body, length)
+      self.class.const_defined?(:SIZE, false) ? self.class::SIZE : [length, body.bytesize].min
     end
 
     def assign(h)
-      unknown = h.keys - %i[type length] - self.class::FIELDS
+      unknown = h.keys - %i[type length extra] - self.class::FIELDS
       raise ArgumentError, "unknown #{self.class.name} field #{unknown.join(', ')}" unless unknown.empty?
 
       @length = h[:length] && Codec.int('length', h[:length], Codec::U16)
+      @extra = h.key?(:extra) ? Codec.binary(h[:extra]) : nil
       assign_value(h)
     end
 
@@ -389,6 +418,10 @@ module PIM
         end
         @type = octets.unpack1('n')
         super
+      end
+
+      def own_size(body, _length)
+        body.bytesize
       end
 
       def parse_value(octets)

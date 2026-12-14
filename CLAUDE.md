@@ -189,6 +189,11 @@ docs/               building-objects.md, then daemon.md, sim.md,
 - **Keep what you cannot read, and write it back.** An unknown type,
   option or address family is kept with its octets. A length that lies
   is kept as it came. `encode` gives back what arrived, byte for byte.
+  - An object read alone, or copied, keeps every octet it is given,
+    past its own length too, as `extra`, and writes them back; `extra`
+    is in `to_hash` and builds back. A container hands each part only
+    its own octets. A Hello's last fragment of fewer than four octets
+    is an option of type `nil`, and builds back from its hash.
   - A length or count the codec works out must fit its field, or
     `encode` raises: an option's length, Num groups, the joined and
     pruned counts, RP Count and Frag RP Cnt, Prefix Count. Cut to the
