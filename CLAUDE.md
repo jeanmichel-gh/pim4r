@@ -148,7 +148,9 @@ pim/mrib.rb         PIM::Mrib: the unicast routes RPF follows, static;
 pim/rp_set.rb       PIM::RpSet: static RPs, the BSR's set, the hash (4.7)
 pim/ssm.rb          PIM::Ssm: the SSM range (4.8)
 pim/bsr.rb          PIM::Bsr (RFC 5059)
-pim/mroute.rb       PIM::Mroute: the kernel's VIF and MFC structures
+pim/mroute.rb       PIM::Mroute: the multicast routing socket's options,
+                    its VIF and MFC structures, the upcalls and the
+                    counters (linux/mroute.h)
 pim/fault.rb        PIM::Fault: the catalog of crafted messages
 pim/behaviour.rb    PIM::Behaviour: neighbors that misbehave over time
 pim/runtime/        the clock and the scheduler, as bfd4r's
@@ -163,8 +165,11 @@ test/functional/    the functional tier: programs in one process;
 test/interop/       the interop tier: against FRR's pimd, root. lab.rb
                     runs FRR natively or from its image; hello_peer.rb
                     is our side, Neighbors and Tree on a raw socket
-test/kernel/        step 0's measurements of the kernel, root
-test/support/       helpers for the tests; net.rb, Net: routers, each a
+test/kernel/        step 0's measurements of the kernel, root, kept as
+                    tests; mroute_agent.rb, send.rb and receive.rb are
+                    their tools in each namespace
+test/support/       helpers for the tests; netns.rb, the kernel tier's
+                    namespaces; net.rb, Net: routers, each a
                     Tree and its Neighbors, on LANs in memory, on a
                     manual clock, every message encoded and parsed
 test/fixtures/      captures of FRR's pimd and pim6d, and record-frr.sh,
@@ -294,6 +299,11 @@ From the design (`pim-sm.md`, "What exists" and "The daemon"):
   in a namespace fails with `EADDRINUSE`. So `pim4rd` cannot share a
   namespace's table with FRR's `pimd`, and IGMP's router side lives in
   `pim4rd`.
+- Measured (`test/kernel/mroute_test.rb`, Linux 7.0, 2026-12-14): the
+  packet that made a `NOCACHE` waits in the kernel's queue and goes out
+  when its entry goes in; `NOCACHE` is 28 bytes; `WHOLEPKT` is
+  `struct igmpmsg` and then the packet, and names the register VIF,
+  not the packet's incoming one.
 - Three contracts with the kernel are measured in step 0 before the
   daemon is built: a Register at the RP, the first native packet in
   the switch to the SPT, and the MRIB's preference and metric. The SPT
@@ -355,6 +365,12 @@ sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/join_prune_wire_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/upstream_wire_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/register_wire_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/assert_wire_test.rb
+```
+
+The kernel tier, as root:
+
+```sh
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/mroute_test.rb
 ```
 
 On ospflab, run them under the VM's lock, as a gate:
@@ -450,11 +466,11 @@ joins.
 
 | Step | Status |
 | --- | --- |
-| 0. The kernel's contracts, measured in namespaces, each script kept as a test | Not started |
+| 0. The kernel's contracts, measured in namespaces, each script kept as a test | In parts, with step 4's: the controller, the VIFs, `NOCACHE`, an MFC entry and `WHOLEPKT`, #12; a Register at the RP and the SPT switch's upcall next, then the MRIB |
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
-| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | Not started |
+| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12 |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
@@ -501,4 +517,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   4.2, a policy that may change at run time, and section 3 as the
   first functional tests, on `Net`, opened as #11. It adds no message,
   so no wire check: the SPT switch with FRR upstream is step 4's
-  mixed-vendor forwarding test.
+  mixed-vendor forwarding test. Merged as 99769ce, with the owner's
+  word; `develop-pim4r`'s push run green.
+- 2026-12-14: step 4, in parts, each merged once its CI is green (the
+  owner's word). Step 0's measurements come first in it, as the
+  design asks. 4a, `PIM::Mroute` and the kernel tier with its first
+  test, opened as #12.

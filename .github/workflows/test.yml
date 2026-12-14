@@ -15,6 +15,26 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/develop-pim4r' }}
 
 jobs:
+  # The kernel tier: step 0's contracts with Linux's multicast
+  # forwarding, measured in network namespaces and kept as tests. Root.
+  # PIM4R_REQUIRE_ROOT makes a run without root fail rather than omit.
+  kernel:
+    name: kernel (root)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - name: The kernel's contracts, as root
+        run: |
+          uname -r
+          for f in $(find test/kernel -name '*_test.rb' | sort); do
+            sudo env "PATH=$PATH" PIM4R_REQUIRE_ROOT=1 bundle exec ruby -I. "$f" || exit 1
+          done
+
   # The interop tier: the wire checks against FRR's pimd, natively, in
   # network namespaces. Root. PIM4R_REQUIRE_FRR makes a run that cannot
   # start FRR fail rather than omit. Step 2's Hello check is the first;
