@@ -25,11 +25,14 @@ require 'set'
 require 'pim/join_prune'
 require 'pim/mrib'
 require 'pim/neighbors'
+require 'pim/register'
+require 'pim/register_stop'
 require 'pim/rp_set'
 require 'pim/ssm'
 require 'pim/validation'
 require 'pim/tree/downstream'
 require 'pim/tree/upstream'
+require 'pim/tree/register'
 
 module PIM
   # The Tree Information Base of RFC 7761 4.1: per (*,G), (S,G) and
@@ -37,11 +40,12 @@ module PIM
   # that read it.
   #
   # It holds the downstream machines (4.5.1 to 4.5.3), the upstream
-  # ones (4.5.4 to 4.5.7) and the macros. The Register machine (4.4)
-  # and the Assert machines (4.6) come in 3d and 3e; until 3e no assert
-  # is lost or won here, and the assert macros say so. The Keepalive
-  # Timer and the SPT bit are 3d's and 3f's: until then no Keepalive
-  # Timer runs and no SPT bit is set.
+  # ones (4.5.4 to 4.5.7), the Register machine at a DR (4.4.1), what
+  # an RP does with a Register (4.4.2), the Keepalive Timers and the
+  # macros. The Assert machines (4.6) come in 3e: until then no assert
+  # is lost or won here, and the assert macros say so. The SPT bit and
+  # the rest of 4.2's forwarding rules come in 3f: until then no SPT
+  # bit is set, and receive_data runs only 4.2's Keepalive Timer rules.
   #
   # Like Neighbors, it has no socket, thread or clock of its own. It is
   # told the time with each call, and answers with actions. The owner
@@ -55,6 +59,9 @@ module PIM
   #   tree.immediate_olist_star('239.1.1.1')   # => ["eth0"]
   #   tree.local_include('eth1', '239.1.1.1')
   #   tree.refresh(now)                        # => [UpstreamChange, Send(Join(*,G))]
+  #
+  # The register tunnel, the Register-Tunnel interface of 4.4.1, is
+  # REGISTER_VIF in the (S,G) olists, the name of Linux's register VIF.
   #
   # Upstream messages leave one call as few Join/Prunes as they can:
   # one for each RPF' neighbor, with a group set for each group. Their
@@ -92,6 +99,16 @@ module PIM
   class Tree
     # t_periodic, the Join/Prune period (4.11).
     T_PERIODIC = 60
+    # Keepalive_Period, Register_Suppression_Time and Register_Probe_Time
+    # (4.11).
+    KEEPALIVE_PERIOD = 210
+    REGISTER_SUPPRESSION_TIME = 60
+    REGISTER_PROBE_TIME = 5
+    # The register tunnel in an olist (4.4.1).
+    REGISTER_VIF = 'pimreg'
+    # SwitchToSptDesired(S,G) (4.2.1): on the first packet, or never,
+    # the "infinite threshold".
+    SPT_SWITCH = %i[first_packet never].freeze
 
     # A Join/Prune message to send on interface, from src, to
     # ALL-PIM-ROUTERS: upstream Joins and Prunes, and PruneEchoes.
@@ -102,6 +119,23 @@ module PIM
     # RPF': the neighbor, by its primary address, on interface.
     Rpf = Data.define(:interface, :address) do
       def to_s = "#{address} on #{interface}"
+    end
+
+    # A Register or Register-Stop to send to dst, unicast, from src
+    # (4.4).
+    Unicast = Data.define(:message, :dst, :src) do
+      def to_s = "send #{message} to #{dst} from #{src}"
+    end
+
+    # The RP forwards a Register's inner packet from source to group on
+    # olist, inherited_olist(S,G,rpt) (4.4.2).
+    Decapsulate = Data.define(:source, :group, :olist) do
+      def to_s = "decapsulate (#{source},#{group}) on [#{olist.join(', ')}]"
+    end
+
+    # The Register machine of (source, group) changed state.
+    RegisterChange = Data.define(:source, :group, :from, :to) do
+      def to_s = "(#{source},#{group}) register: #{from} -> #{to}"
     end
 
     # An upstream machine changed state: kind is :star_g, :sg or
@@ -131,7 +165,8 @@ module PIM
       def address = neighbors.address
     end
 
-    attr_reader :rp_set, :ssm, :policy, :mrib, :period, :holdtime
+    attr_reader :rp_set, :ssm, :policy, :mrib, :period, :holdtime, :keepalive_period,
+                :register_suppression_time, :register_probe_time, :spt_switch
 
     # rp_set     RP(G), a PIM::RpSet
     # ssm        the SSM range, a PIM::Ssm (4.8)
@@ -142,9 +177,19 @@ module PIM
     # period     t_periodic, seconds; the Holdtime sent is 3.5 times it
     # addresses  this router's addresses that are on no PIM interface,
     #            a loopback's, which RP(G) may name
+    # keepalive_period, register_suppression_time, register_probe_time
+    #            seconds (4.11); the probe time under half the
+    #            suppression time, as 4.11 requires
+    # spt_switch :first_packet or :never, SwitchToSptDesired (4.2.1)
     def initialize(rp_set: RpSet.new, ssm: Ssm.new, policy: :rfc, mrib: Mrib.new, random: Random.new,
-                   period: T_PERIODIC, addresses: [])
+                   period: T_PERIODIC, addresses: [], keepalive_period: KEEPALIVE_PERIOD,
+                   register_suppression_time: REGISTER_SUPPRESSION_TIME, register_probe_time: REGISTER_PROBE_TIME,
+                   spt_switch: :first_packet)
       raise ArgumentError, "unknown policy #{policy.inspect}" unless Validation::POLICIES.include?(policy)
+      raise ArgumentError, "unknown spt_switch #{spt_switch.inspect}" unless SPT_SWITCH.include?(spt_switch)
+      unless register_probe_time < register_suppression_time / 2.0
+        raise ArgumentError, 'register_probe_time must be under half the register_suppression_time (4.11)'
+      end
 
       @rp_set = rp_set
       @ssm = ssm
@@ -154,7 +199,14 @@ module PIM
       @period = period
       @holdtime = [(3.5 * period).round, Downstream::FOREVER - 1].min
       @addresses = addresses.map { Tree.addr(_1) }
+      @keepalive_period = keepalive_period
+      @register_suppression_time = register_suppression_time
+      @register_probe_time = register_probe_time
+      @spt_switch = spt_switch
       @interfaces = {}
+      @kat = {}                              # [s, g] => Keepalive
+      @reg = {}                              # [s, g] => RegisterMachine
+      @seen = Set.new                        # [s, g] with a packet received
       @up_star = {}                          # g => Upstream
       @up_sg = {}                            # [s, g] => Upstream
       @up_rpt = {}                           # [s, g] => UpstreamRpt
@@ -267,6 +319,97 @@ module PIM
       tick(now)
     end
 
+    # ---- Data and Registers (4.2, 4.4).
+
+    # A data packet from source to group arrived on interface. 4.2's
+    # Keepalive Timer rules: restarted for a directly connected source
+    # on its RPF interface, and on the RPF interface when (S,G) is
+    # joined upstream and inherited_olist(S,G) is not NULL. The packet
+    # also counts for SwitchToSptDesired. The SPT bit and forwarding are
+    # 3f's.
+    def receive_data(source:, group:, interface:, now:)
+      s, g = key(source, group)
+      @seen << [s, g]
+      rpf = rpf_interface(s)
+      kat(s, g, now, @keepalive_period) if directly_connected(s) && interface == rpf
+      if interface == rpf && @up_sg[[s, g]]&.joined? && !inherited_olist(s, g).empty?
+        kat(s, g, now, @keepalive_period)
+      end
+      tick(now)
+    end
+
+    # The Register that carries packet, an IP packet from S to G, while
+    # the register tunnel is in the (S,G) olist (4.4.1): to RP(G), from
+    # this DR's address on RPF_interface(S). nil otherwise. The caller
+    # has decremented the TTL (4.4.1).
+    def encapsulate(packet)
+      register = Register.new(packet: packet)
+      s = register.inner_source
+      g = register.inner_group
+      return nil unless s && g && @reg[key(s, g)]&.state == RegisterMachine::JOIN
+
+      rp = @rp_set.rp(g) or return nil
+      Unicast.new(register, Tree.addr(rp), register_source(Tree.addr(s)))
+    end
+
+    # A Register-Stop from src. One for (S,G) moves that Register
+    # machine; one with a source of all zeros moves every machine of G
+    # not in NoInfo, as a Register-Stop(S,G) each (4.4.1).
+    def receive_register_stop(message, src:, now:, dst: nil)
+      findings = Validation.check(message, src: src, dst: dst)
+      discard = Validation.discard?(findings, @policy)
+      actions = findings.empty? ? [] : [Findings.new(nil, src, findings, discard)]
+      return actions if discard || !message.group.readable? || !message.group.single? || !message.source.readable?
+
+      group = Tree.addr(message.group.address)
+      source = Tree.addr(message.source.address)
+      targets = @reg.select do |(s, g), m|
+        g == group && (IPAddr.new(source).to_i.zero? ? !m.no_info? : s == source)
+      end
+      targets.each do |(s, g), m|
+        before = m.state
+        m.register_stop_received(now, t_stop)
+        actions << RegisterChange.new(s, g, before, m.state) if m.state != before
+      end
+      actions.concat(tick(now))
+    end
+
+    # A Register from src to dst, at the RP (4.4.2). Checked by
+    # PIM::Validation with this router's addresses, RP(G) and the SSM
+    # range: one not for this router is dropped and logged nowhere; one
+    # for a group this router is not the RP of, or an SSM group, is
+    # answered with a Register-Stop and forwards nothing. Then 4.4.2's
+    # pseudocode, with erratum 5342: a Register-Stop when the SPT bit is
+    # set, or the switch is desired and nobody wants S on (S,G) state;
+    # the Keepalive Timer when either holds; the inner packet forwarded
+    # on inherited_olist(S,G,rpt) until the SPT bit is set, unless it is
+    # a Null-Register or there is nowhere to forward it.
+    def receive_register(message, src:, dst:, now:)
+      findings = Validation.check(message, src: src, dst: dst, own: own_addresses, rp: @rp_set, ssm: @ssm.to_a)
+      acts = findings.map { Validation.action(_1, @policy) }
+      return [] if acts.include?(:discard_silently)
+
+      actions = findings.empty? ? [] : [Findings.new(nil, src, findings, Validation.discard?(findings, @policy))]
+      return actions if Validation.discard?(findings, @policy)
+
+      s = message.inner_source
+      g = message.inner_group
+      return actions unless s && g
+
+      s, g = key(s, g)
+      return actions << register_stop(s, g, src, dst) if acts.include?(:register_stop)
+
+      @seen << [s, g] unless message.null?
+      spt = spt_bit(s, g)
+      switch = switch_to_spt_desired(s, g)
+      stop = spt || (switch && inherited_olist(s, g).empty?)
+      actions << register_stop(s, g, src, dst) if stop
+      kat(s, g, now, stop ? [@keepalive_period, rp_keepalive_period].max : @keepalive_period) if spt || switch
+      olist = inherited_olist_rpt(s, g)
+      actions << Decapsulate.new(s, g, olist) if !spt && !message.null? && !olist.empty?
+      actions.concat(tick(now))
+    end
+
     # ---- Receiving a Join/Prune (4.5).
 
     # A Join/Prune received on interface from src. It is checked by
@@ -303,7 +446,7 @@ module PIM
 
     # The clock time of the first timer due, or nil.
     def next_due
-      (machines + upstream_machines).filter_map { _1.last.due&.first }.reject { _1 == Float::INFINITY }.min
+      timed.filter_map { _1[1].due&.first }.reject { _1 == Float::INFINITY }.min
     end
 
     # Runs the upstream machines on the macros, then fires every timer
@@ -313,8 +456,7 @@ module PIM
       actions = []
       loop do
         actions.concat(settle(now))
-        key, machine = (machines + upstream_machines).select { _1.last.due && _1.last.due.first <= now }
-                                                     .min_by { _1.last.due.first }
+        key, machine, side = timed.select { _1[1].due && _1[1].due.first <= now }.min_by { _1[1].due.first }
         break unless machine
 
         before = machine.state
@@ -322,12 +464,16 @@ module PIM
         did = machine.public_send(fired.last, now)
         raise "#{Tree.entry(*key.first(3))}: #{fired.last} left its timer due" if machine.due == fired
 
-        if key.size == 4
+        case side
+        when :down
           actions << change(key, before, machine.state) if machine.state != before
           actions << echo(machine, key.last) if did.include?(:prune_echo)
-        else
+        when :up
           actions << UpstreamChange.new(*key, before, machine.state) if machine.state != before
           actions.concat(fired_sends(key, machine, did))
+        when :register
+          actions << RegisterChange.new(key[1], key[2], before, machine.state) if machine.state != before
+          actions << null_register(key[1], key[2]) if did.include?(:send_null_register)
         end
       end
       tidy
@@ -359,11 +505,36 @@ module PIM
         end
     end
 
+    # Every Register machine held, as hashes: source, group, state, rp
+    # (RP(G) when the tunnel was last added), and the Register-Stop
+    # Timer's clock time.
+    def registers
+      @reg.map do |(s, g), m|
+        { source: s, group: g, state: m.state, rp: m.rp, register_stop_timer: m.stop_at }
+      end
+    end
+
+    # The state of the (S,G) Register machine (4.4.1).
+    def register_state(source, group)
+      @reg[key(source, group)]&.state || RegisterMachine::NO_INFO
+    end
+
+    # The clock time KeepaliveTimer(S,G) expires, or nil.
+    def keepalive_timer(source, group)
+      @kat[key(source, group)]&.at
+    end
+
     def downstream_jp_state_star(group, interface)
       @star.fetch(Tree.addr(group), {})[interface]&.state || Downstream::NO_INFO
     end
 
+    # DownstreamJPState(S,G,I); for the register tunnel, Join while the
+    # Register machine is in Join (4.4.1).
     def downstream_jp_state(source, group, interface)
+      if interface == REGISTER_VIF
+        return register_state(source, group) == RegisterMachine::JOIN ? Downstream::JOIN : Downstream::NO_INFO
+      end
+
       @sg.fetch(key(source, group), {})[interface]&.state || Downstream::NO_INFO
     end
 
@@ -377,8 +548,11 @@ module PIM
       picked(@star.fetch(Tree.addr(group), {})) { [Downstream::JOIN, Downstream::PRUNE_PENDING].include?(_1) }
     end
 
+    # The interfaces with (S,G) Join state, the register tunnel among
+    # them while the Register machine is in Join (4.4.1).
     def joins(source, group)
-      picked(@sg.fetch(key(source, group), {})) { [Downstream::JOIN, Downstream::PRUNE_PENDING].include?(_1) }
+      list = picked(@sg.fetch(key(source, group), {})) { [Downstream::JOIN, Downstream::PRUNE_PENDING].include?(_1) }
+      register_state(source, group) == RegisterMachine::JOIN ? (list + [REGISTER_VIF]).sort : list
     end
 
     def prunes_rpt(source, group)
@@ -421,9 +595,34 @@ module PIM
       false
     end
 
-    # The Keepalive Timer (4.1.3) is 3d's and 3f's: none runs yet.
-    def keepalive_timer_running(_source, _group)
-      false
+    # KeepaliveTimer(S,G) is running (4.1.3).
+    def keepalive_timer_running(source, group)
+      !keepalive_timer(source, group).nil?
+    end
+
+    # DirectlyConnected(S) (4.2): S on a subnet directly connected to
+    # this router, or one of its own addresses.
+    def directly_connected(source)
+      mine?(source) || @mrib.lookup(source)&.connected? || false
+    end
+
+    # CouldRegister(S,G) (4.4.1); never for an SSM group, since "a router
+    # MUST NOT send a Register message for any packet that is destined
+    # to an SSM address" (4.8.1).
+    def could_register(source, group)
+      i = rpf_interface(source)
+      !i.nil? && !ssm?(group) && i_am_dr(i) && keepalive_timer_running(source, group) && directly_connected(source)
+    end
+
+    # SwitchToSptDesired(S,G) (4.2.1): with :first_packet, once a packet
+    # from S to G was received, a Register's included.
+    def switch_to_spt_desired(source, group)
+      @spt_switch == :first_packet && @seen.include?(key(source, group))
+    end
+
+    # RP_Keepalive_Period (4.11).
+    def rp_keepalive_period
+      (3 * @register_suppression_time) + @register_probe_time
     end
 
     # SPTbit(S,G) (4.2.2), set in 3f.
@@ -717,10 +916,12 @@ module PIM
       m
     end
 
-    # Runs every upstream machine on the macros' edges, (*,G) first,
-    # then (S,G), then (S,G,rpt). Answers the changes and the sends.
+    # Runs every Register machine, then every upstream machine, on the
+    # macros' edges: (*,G), then (S,G), whose olist holds the register
+    # tunnel, then (S,G,rpt). Answers the changes and the sends.
     def settle(now)
       out = []
+      (@kat.keys | @reg.keys).each { |s, g| out.concat(step_register(s, g, now)) }
       star_was = @up_star.transform_values(&:joined?)
       star_groups.each { |g| out.concat(step(:star_g, nil, g, @up_star, g, now)) }
       sg_keys.each { |s, g| out.concat(step(:sg, s, g, @up_sg, [s, g], now)) }
@@ -732,14 +933,62 @@ module PIM
       (@star.keys | @include_star.map(&:first) | @up_star.keys)
     end
 
+    # Each (S,G) whose JoinDesired may hold: with Join state, members,
+    # a Keepalive Timer, or Joined upstream.
     def sg_keys
-      (@sg.keys | @include_sg.map { _1.first(2) } | @up_sg.keys)
+      (@sg.keys | @include_sg.map { _1.first(2) } | @kat.keys | @up_sg.keys)
     end
 
     # The S of G "for which it has state" (4.5.6).
     def rpt_keys
       (@rpt.keys | @exclude.map { _1.first(2) } | @sg.keys | @include_sg.map { _1.first(2) } |
        @up_sg.keys | @up_rpt.keys).reject { |_s, g| ssm?(g) }
+    end
+
+    # One Register machine, Figure 1, on RP(G) and the edges of
+    # CouldRegister(S,G).
+    def step_register(source, group, now)
+      could = could_register(source, group)
+      rp = @rp_set.rp(group)
+      m = @reg[[source, group]] ||= RegisterMachine.new(probe: @register_probe_time)
+      before = m.state
+      m.rp_changed(now) if !m.no_info? && m.rp != rp
+      if could && m.no_info? then m.could_register_true(now)
+      elsif !could && !m.no_info? then m.could_register_false(now)
+      end
+      m.rp = rp
+      m.state == before ? [] : [RegisterChange.new(source, group, before, m.state)]
+    end
+
+    def kat(source, group, now, period)
+      (@kat[[source, group]] ||= Keepalive.new(nil)).set(now, period)
+    end
+
+    # The Register-Stop timer of note (*): uniform in (0.5, 1.5) times
+    # Register_Suppression_Time, minus Register_Probe_Time (4.4.1).
+    def t_stop
+      ((0.5 + @random.rand) * @register_suppression_time) - @register_probe_time
+    end
+
+    def register_stop(source, group, to, from)
+      Unicast.new(RegisterStop.new(group: "#{group}/#{IPAddr.new(group).ipv4? ? 32 : 128}", source: source), to, from)
+    end
+
+    # A Null-Register for (S,G) to RP(G) (4.4.1, 4.9.3), or nil when
+    # there is no RP.
+    def null_register(source, group)
+      rp = @rp_set.rp(group) or return nil
+      message = Register.new(null: true, packet: Register.dummy_header(source: source, group: group))
+      Unicast.new(message, Tree.addr(rp), register_source(source))
+    end
+
+    # A Register's source: this DR's address on RPF_interface(S).
+    def register_source(source)
+      @interfaces[rpf_interface(source)]&.address
+    end
+
+    def own_addresses
+      @addresses + @interfaces.each_value.map { Tree.addr(_1.address) }
     end
 
     # One (*,G) or (S,G) machine, Figures 5 and 6. JoinDesired -> False
@@ -881,10 +1130,15 @@ module PIM
       iface.neighbors.suppression_enabled? ? @period * (1.1 + (0.3 * @random.rand)) : 0
     end
 
-    def upstream_machines
-      @up_star.map { |g, m| [[:star_g, nil, g], m] } +
-        @up_sg.map { |(s, g), m| [[:sg, s, g], m] } +
-        @up_rpt.map { |(s, g), m| [[:sg_rpt, s, g], m] }
+    # [key, machine, side] for every machine with a timer: :down,
+    # :up, :register and :keepalive.
+    def timed
+      machines.map { [*_1, :down] } +
+        @up_star.map { |g, m| [[:star_g, nil, g], m, :up] } +
+        @up_sg.map { |(s, g), m| [[:sg, s, g], m, :up] } +
+        @up_rpt.map { |(s, g), m| [[:sg_rpt, s, g], m, :up] } +
+        @reg.map { |(s, g), m| [[:sg, s, g], m, :register] } +
+        @kat.map { |(s, g), m| [[:sg, s, g], m, :keepalive] }
     end
 
     def up_row(kind, source, group, m)
@@ -953,12 +1207,17 @@ module PIM
         table.delete_if { |_k, by| by.empty? }
       end
       @echoes.delete_if { |m, _| m.no_info? }
+      @kat.delete_if { |_k, m| m.no_info? }
+      @reg.delete_if { |_k, m| m.no_info? }
       @up_star.delete_if { |_g, m| m.no_info? }
       @up_sg.delete_if { |_k, m| m.no_info? }
       @up_rpt.delete_if do |(s, g), m|
         m.state == UpstreamRpt::RPT_NOT_JOINED ||
           (m.state == UpstreamRpt::NOT_PRUNED && m.override_at.nil? && m.seen == fresh_rpt(s, g, true).seen)
       end
+      # A packet seen counts while (S,G) holds state; last, once the
+      # tables above have dropped theirs.
+      @seen.select! { |k| @kat.key?(k) || @up_sg.key?(k) || @sg.key?(k) || @up_rpt.key?(k) }
     end
   end
 end

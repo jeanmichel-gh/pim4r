@@ -109,8 +109,10 @@ class Lab
   # before the interfaces; lan: when given, lines for a second FRR
   # interface, LAN, with LAN_ADDRESS: a veth whose other end, in our
   # namespace, is a LAN with no router, where a static group stands for
-  # a receiver.
-  def start(frr: [], global: [], lan: nil)
+  # a receiver; lan_host: an address for that other end, a host on
+  # FRR's LAN that can send to a group; peer_routes: routes for FRR's
+  # kernel, as "ip route add" takes them, which zebra reads.
+  def start(frr: [], global: [], lan: nil, lan_host: nil, peer_routes: [])
     cleanup
     sh "ip netns add #{@ours_ns}"
     sh "ip -n #{@ours_ns} link set lo up"
@@ -127,7 +129,9 @@ class Lab
       sh "ip -n #{@ours_ns} link set #{LAN} up"
       peer_sh "ip addr add #{LAN_ADDRESS}/24 dev #{LAN}"
       peer_sh "ip link set #{LAN} up"
+      sh "ip -n #{@ours_ns} addr add #{lan_host}/24 dev #{LAN}" if lan_host
     end
+    peer_routes.each { peer_sh "ip route add #{_1}" }
     self
   end
 
