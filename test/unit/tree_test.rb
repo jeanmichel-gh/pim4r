@@ -73,7 +73,7 @@ class Tree_Test < Test::Unit::TestCase
     assert_equal ['(*,239.1.1.1) on eth0: no_info -> join'], changes(actions)
     assert_equal ['eth0'], @tree.joins_star(G)
     assert_equal :join, @tree.downstream_jp_state_star(G, 'eth0')
-    assert_equal 220, @tree.next_due
+    assert_equal [220], @tree.downstream.map { _1[:expiry] }
   end
 
   # 4.5: "SHOULD be discarded without further processing".
@@ -238,7 +238,9 @@ class Tree_Test < Test::Unit::TestCase
   def test_holdtime_0xffff_holds_until_cancelled
     hear(@eth0, '10.0.0.2')
     receive(jp(joins: [sg], holdtime: 0xffff))
-    assert_nil @tree.next_due
+    assert_equal [Float::INFINITY], @tree.downstream.map { _1[:expiry] }
+    assert_equal [70], @tree.upstream.map { _1[:join_timer] }, 'JT(S,G) is the one timer due'
+    assert_equal 70, @tree.next_due
     assert_equal ['eth0'], @tree.joins(S, G)
   end
 
@@ -282,6 +284,8 @@ class Tree_Test < Test::Unit::TestCase
     @tree.local_include('eth0', G)
     @tree.remove_interface('eth0')
     assert_equal [], @tree.interfaces
+    assert_equal ['(10.1.1.1,239.1.1.1) upstream: joined -> not_joined'], @tree.refresh(20).map(&:to_s),
+                 'JoinDesired went false, with RPF\' NULL: nothing to send'
     assert_nil @tree.next_due
     assert_false @tree.local_receiver_include_star(G, 'eth0')
   end

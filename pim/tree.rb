@@ -23,30 +23,42 @@
 require 'ipaddr'
 require 'set'
 require 'pim/join_prune'
+require 'pim/mrib'
 require 'pim/neighbors'
 require 'pim/rp_set'
 require 'pim/ssm'
 require 'pim/validation'
 require 'pim/tree/downstream'
+require 'pim/tree/upstream'
 
 module PIM
   # The Tree Information Base of RFC 7761 4.1: per (*,G), (S,G) and
   # (S,G,rpt), the state of each interface, and the macros of 4.1.5
   # that read it.
   #
-  # Step 3b holds the downstream machines (4.5.1 to 4.5.3) and the
-  # macros. The upstream machines (4.5.4 to 4.5.7), the Register
-  # machine (4.4) and the Assert machines (4.6) come in 3c to 3e; until
-  # 3e no assert is lost or won here, and the assert macros say so.
+  # It holds the downstream machines (4.5.1 to 4.5.3), the upstream
+  # ones (4.5.4 to 4.5.7) and the macros. The Register machine (4.4)
+  # and the Assert machines (4.6) come in 3d and 3e; until 3e no assert
+  # is lost or won here, and the assert macros say so. The Keepalive
+  # Timer and the SPT bit are 3d's and 3f's: until then no Keepalive
+  # Timer runs and no SPT bit is set.
   #
   # Like Neighbors, it has no socket, thread or clock of its own. It is
   # told the time with each call, and answers with actions. The owner
-  # calls tick at next_due.
+  # calls tick at next_due, refresh after it changed local membership,
+  # the MRIB or the RP set, and neighbors_changed with what an
+  # interface's Neighbors answered.
   #
-  #   tree = Tree.new(rp_set: rps, ssm: Ssm.new)
+  #   tree = Tree.new(rp_set: rps, mrib: mrib, random: Random.new)
   #   tree.add_interface(neighbors)            # a PIM::Neighbors
   #   tree.receive_join_prune(jp, interface: 'eth0', src: '10.0.0.2', now: now)
   #   tree.immediate_olist_star('239.1.1.1')   # => ["eth0"]
+  #   tree.local_include('eth1', '239.1.1.1')
+  #   tree.refresh(now)                        # => [UpstreamChange, Send(Join(*,G))]
+  #
+  # Upstream messages leave one call as few Join/Prunes as they can:
+  # one for each RPF' neighbor, with a group set for each group. Their
+  # size is not checked against the interface's MTU: pim4rd's, in step 4.
   #
   # The macros keep the RFC's names, with the tree type in the name
   # where Ruby cannot spell it:
@@ -65,13 +77,37 @@ module PIM
   #   immediate_olist(S,G)   immediate_olist(s, g)
   #   inherited_olist(S,G,rpt) inherited_olist_rpt(s, g)
   #   inherited_olist(S,G)   inherited_olist(s, g)
+  #   RPF'(*,G)              rpf_prime_star(g)
+  #   RPF'(S,G)              rpf_prime(s, g)
+  #   RPF'(S,G,rpt)          rpf_prime_rpt(s, g)
+  #   JoinDesired(*,G)       join_desired_star(g)
+  #   JoinDesired(S,G)       join_desired(s, g)
+  #   RPTJoinDesired(G)      rpt_join_desired(g)
+  #   PruneDesired(S,G,rpt)  prune_desired_rpt(s, g)
+  #
+  # An RPF' is a Tree::Rpf, an interface and a neighbor's primary
+  # address, or nil (NULL).
   #
   # A set of interfaces is an Array of their names, sorted.
   class Tree
+    # t_periodic, the Join/Prune period (4.11).
+    T_PERIODIC = 60
+
     # A Join/Prune message to send on interface, from src, to
-    # ALL-PIM-ROUTERS: today a PruneEcho (4.5.1, 4.5.2).
+    # ALL-PIM-ROUTERS: upstream Joins and Prunes, and PruneEchoes.
     Send = Data.define(:message, :interface, :src) do
       def to_s = "send #{message} on #{interface} from #{src}"
+    end
+
+    # RPF': the neighbor, by its primary address, on interface.
+    Rpf = Data.define(:interface, :address) do
+      def to_s = "#{address} on #{interface}"
+    end
+
+    # An upstream machine changed state: kind is :star_g, :sg or
+    # :sg_rpt; source is nil for (*,G).
+    UpstreamChange = Data.define(:kind, :source, :group, :from, :to) do
+      def to_s = "#{Tree.entry(kind, source, group)} upstream: #{from} -> #{to}"
     end
 
     # A downstream machine changed state: kind is :star_g, :sg or
@@ -95,18 +131,33 @@ module PIM
       def address = neighbors.address
     end
 
-    attr_reader :rp_set, :ssm, :policy
+    attr_reader :rp_set, :ssm, :policy, :mrib, :period, :holdtime
 
-    # rp_set  RP(G), a PIM::RpSet
-    # ssm     the SSM range, a PIM::Ssm (4.8)
-    # policy  the receive policy for PIM::Validation's findings
-    def initialize(rp_set: RpSet.new, ssm: Ssm.new, policy: :rfc)
+    # rp_set     RP(G), a PIM::RpSet
+    # ssm        the SSM range, a PIM::Ssm (4.8)
+    # policy     the receive policy for PIM::Validation's findings
+    # mrib       the unicast routes RPF follows, a PIM::Mrib or anything
+    #            with its lookup
+    # random     a Random, for t_override and t_suppressed (4.11)
+    # period     t_periodic, seconds; the Holdtime sent is 3.5 times it
+    # addresses  this router's addresses that are on no PIM interface,
+    #            a loopback's, which RP(G) may name
+    def initialize(rp_set: RpSet.new, ssm: Ssm.new, policy: :rfc, mrib: Mrib.new, random: Random.new,
+                   period: T_PERIODIC, addresses: [])
       raise ArgumentError, "unknown policy #{policy.inspect}" unless Validation::POLICIES.include?(policy)
 
       @rp_set = rp_set
       @ssm = ssm
       @policy = policy
+      @mrib = mrib
+      @random = random
+      @period = period
+      @holdtime = [(3.5 * period).round, Downstream::FOREVER - 1].min
+      @addresses = addresses.map { Tree.addr(_1) }
       @interfaces = {}
+      @up_star = {}                          # g => Upstream
+      @up_sg = {}                            # [s, g] => Upstream
+      @up_rpt = {}                           # [s, g] => UpstreamRpt
       @star = Hash.new { |h, k| h[k] = {} }  # g => { interface => Downstream }
       @sg = Hash.new { |h, k| h[k] = {} }    # [s, g] => { interface => Downstream }
       @rpt = Hash.new { |h, k| h[k] = {} }   # [s, g] => { interface => DownstreamRpt }
@@ -192,6 +243,30 @@ module PIM
         @exclude.include?([Tree.addr(source), Tree.addr(group), interface])
     end
 
+    # ---- Events from outside: membership, the MRIB, neighbors.
+
+    # Runs the upstream machines on what changed since the last call
+    # (local membership, the MRIB, the RP set), then fires the timers
+    # due. Answers what to send and what changed.
+    def refresh(now)
+      tick(now)
+    end
+
+    # What interface's PIM::Neighbors answered (NeighborUp, NeighborDown,
+    # NeighborRestart, ...). A new GenID from RPF' brings the Join
+    # forward to t_override (4.5.4, 4.5.5); a neighbor that came or went
+    # may move RPF'.
+    def neighbors_changed(interface, actions, now:)
+      iface = @interfaces.fetch(interface) { raise ArgumentError, "no interface #{interface}" }
+      actions.grep(Neighbors::NeighborRestart).each do |r|
+        to = Rpf.new(interface, Tree.addr(r.address))
+        [@up_star, @up_sg].each do |table|
+          table.each_value { |m| m.genid_changes(now, t_override(iface)) if m.joined? && m.rpf == to }
+        end
+      end
+      tick(now)
+    end
+
     # ---- Receiving a Join/Prune (4.5).
 
     # A Join/Prune received on interface from src. It is checked by
@@ -199,19 +274,25 @@ module PIM
     # RP(G) and SSM range, under the policy: a message from a router
     # with no Hello state is dropped (4.5), a Join(*,G) naming another
     # RP (4.5.1) and an SSM group's (*,G) and (S,G,rpt) entries (4.8.1)
-    # are left out. A message whose Upstream Neighbor Address is not
-    # this router's primary address on the interface moves no
-    # downstream machine (4.5.1); it is for the upstream ones, in 3c.
+    # are left out. A message whose Upstream Neighbor Address is this
+    # router's primary address on the interface moves the downstream
+    # machines (4.5.1 to 4.5.3); one to another router is overheard by
+    # the upstream ones, when it goes to their RPF' (4.5.4 to 4.5.7).
     def receive_join_prune(message, interface:, src:, now:, dst: nil)
       iface = @interfaces.fetch(interface) { raise ArgumentError, "no interface #{interface}" }
       findings = Validation.check(message, src: src, dst: dst, neighbor: iface.neighbors.neighbor?(src),
                                            own: [iface.address], rp: @rp_set, ssm: @ssm.to_a)
       discard = Validation.discard?(findings, @policy)
       actions = findings.empty? ? [] : [Findings.new(interface, src, findings, discard)]
-      return actions if discard || !to_me?(message.upstream, iface)
+      return actions if discard || !message.upstream.readable?
+
+      ignored = findings.select { Validation.action(_1, @policy) == :ignore_entry }.map(&:entry).to_set
+      unless to_me?(message.upstream, iface)
+        message.groups.each_with_index { overheard(_1, "group #{_2}", ignored, message, iface, now) }
+        return actions.concat(tick(now))
+      end
 
       before = states(interface)
-      ignored = findings.select { Validation.action(_1, @policy) == :ignore_entry }.map(&:entry).to_set
       message.groups.each_with_index { group_set(_1, "group #{_2}", ignored, message.holdtime, iface, now) }
       @rpt.each_value { _1[interface]&.end_of_message(now) }
       actions.concat(changes(interface, before))
@@ -222,29 +303,35 @@ module PIM
 
     # The clock time of the first timer due, or nil.
     def next_due
-      machines.filter_map { _1.last.due&.first }.min
+      (machines + upstream_machines).filter_map { _1.last.due&.first }.reject { _1 == Float::INFINITY }.min
     end
 
-    # Fires every timer due at now, in time order, and answers what to
-    # send and what changed.
+    # Runs the upstream machines on the macros, then fires every timer
+    # due at now, in time order, running the upstream machines again
+    # after each; answers what to send and what changed.
     def tick(now)
       actions = []
       loop do
-        key, machine = machines.select { _1.last.due && _1.last.due.first <= now }
-                               .min_by { _1.last.due.first }
+        actions.concat(settle(now))
+        key, machine = (machines + upstream_machines).select { _1.last.due && _1.last.due.first <= now }
+                                                     .min_by { _1.last.due.first }
         break unless machine
 
-        interface = key.last
         before = machine.state
         fired = machine.due
         did = machine.public_send(fired.last, now)
-        raise "#{Tree.entry(*key.first(3))} on #{interface}: #{fired.last} left its timer due" if machine.due == fired
+        raise "#{Tree.entry(*key.first(3))}: #{fired.last} left its timer due" if machine.due == fired
 
-        actions << change(key, before, machine.state) if machine.state != before
-        actions << echo(machine, interface) if did.include?(:prune_echo)
+        if key.size == 4
+          actions << change(key, before, machine.state) if machine.state != before
+          actions << echo(machine, key.last) if did.include?(:prune_echo)
+        else
+          actions << UpstreamChange.new(*key, before, machine.state) if machine.state != before
+          actions.concat(fired_sends(key, machine, did))
+        end
       end
       tidy
-      actions.compact
+      pack(actions.compact)
     end
 
     # ---- DownstreamJPState (4.1.5) and the macros.
@@ -258,6 +345,18 @@ module PIM
         { kind: kind, source: source, group: group, interface: interface, state: m.state,
           expiry: m.expiry_at, prune_pending: m.prune_pending_at }
       end
+    end
+
+    # Every upstream machine held, as hashes: kind, source (nil for
+    # (*,G)), group, state, rpf (the Tree::Rpf it last sent to, nil for
+    # (S,G,rpt), which sends to RPF'(S,G,rpt)), and its timer's clock
+    # time: join_timer, or override_timer for (S,G,rpt).
+    def upstream
+      @up_star.map { |g, m| up_row(:star_g, nil, g, m) } +
+        @up_sg.map { |(s, g), m| up_row(:sg, s, g, m) } +
+        @up_rpt.map do |(s, g), m|
+          { kind: :sg_rpt, source: s, group: g, state: m.state, rpf: rpf_prime_rpt(s, g), override_timer: m.override_at }
+        end
     end
 
     def downstream_jp_state_star(group, interface)
@@ -312,6 +411,103 @@ module PIM
 
     def assert_winner(_source, _group, _interface)
       nil
+    end
+
+    def i_am_assert_loser_star(_group, _interface)
+      false
+    end
+
+    def i_am_assert_loser(_source, _group, _interface)
+      false
+    end
+
+    # The Keepalive Timer (4.1.3) is 3d's and 3f's: none runs yet.
+    def keepalive_timer_running(_source, _group)
+      false
+    end
+
+    # SPTbit(S,G) (4.2.2), set in 3f.
+    def spt_bit(source, group)
+      @up_sg[key(source, group)]&.spt_bit || false
+    end
+
+    # I_am_RP(G): RP(G) is one of this router's addresses.
+    def i_am_rp(group)
+      rp = @rp_set.rp(group)
+      !rp.nil? && mine?(rp)
+    end
+
+    # ---- RPF (4.1.5, 4.1.6).
+
+    # RPF_interface(A): the MRIB route's interface, when PIM runs on it;
+    # nil for this router's own address and when there is no route.
+    def rpf_interface(address)
+      return nil if mine?(address)
+
+      route = @mrib.lookup(address)
+      route && @interfaces.key?(route.interface) ? route.interface : nil
+    end
+
+    # MRIB.next_hop(A): nil when A is directly connected, and at the RP
+    # for its own address.
+    def mrib_next_hop(address)
+      return nil if mine?(address)
+
+      @mrib.lookup(address)&.next_hop
+    end
+
+    # NBR(I, A) (4.1.6): the primary address of the PIM neighbor on I
+    # with address A, or nil.
+    def nbr(interface, address)
+      return nil unless interface && address
+
+      @interfaces[interface]&.neighbors&.nbr(Tree.addr(address))
+    end
+
+    def rpf_prime_star(group)
+      rp = @rp_set.rp(group) or return nil
+      i = rpf_interface(rp) or return nil
+      return winner(i, assert_winner_star(group, i)) if i_am_assert_loser_star(group, i)
+
+      rpf_neighbor(i, rp)
+    end
+
+    def rpf_prime_rpt(source, group)
+      rp = @rp_set.rp(group)
+      i = rp && rpf_interface(rp)
+      return winner(i, assert_winner(source, group, i)) if i && i_am_assert_loser(source, group, i)
+
+      rpf_prime_star(group)
+    end
+
+    def rpf_prime(source, group)
+      i = rpf_interface(source) or return nil
+      return winner(i, assert_winner(source, group, i)) if i_am_assert_loser(source, group, i)
+
+      rpf_neighbor(i, source)
+    end
+
+    # JoinDesired(*,G) (4.5.4).
+    def join_desired_star(group)
+      !immediate_olist_star(group).empty?
+    end
+
+    # JoinDesired(S,G) (4.5.5).
+    def join_desired(source, group)
+      !immediate_olist(source, group).empty? ||
+        (keepalive_timer_running(source, group) && !inherited_olist(source, group).empty?)
+    end
+
+    # RPTJoinDesired(G) (4.5.7).
+    def rpt_join_desired(group)
+      join_desired_star(group)
+    end
+
+    # PruneDesired(S,G,rpt) (4.5.7).
+    def prune_desired_rpt(source, group)
+      rpt_join_desired(group) &&
+        (inherited_olist_rpt(source, group).empty? ||
+         (spt_bit(source, group) && rpf_prime_star(group) != rpf_prime(source, group)))
     end
 
     def pim_include_star(group)
@@ -377,6 +573,25 @@ module PIM
       @ssm.include?(group.to_s)
     end
 
+    # This router's address: an interface's, or one of addresses.
+    def mine?(address)
+      a = Tree.addr(address)
+      @addresses.include?(a) || @interfaces.each_value.any? { Tree.addr(_1.address) == a }
+    end
+
+    def winner(interface, address)
+      address && Rpf.new(interface, Tree.addr(address))
+    end
+
+    # NBR(I, MRIB.next_hop(A)). A directly connected A has no next hop
+    # (4.1.5); when A is itself a PIM neighbor's address, the RP on the
+    # next router, that neighbor is the one to join, so A stands for its
+    # next hop. A host's address stays NULL, since no neighbor has it.
+    def rpf_neighbor(interface, address)
+      a = nbr(interface, mrib_next_hop(address) || address)
+      a && Rpf.new(interface, a)
+    end
+
     def me?(winner, interface)
       winner && Tree.addr(winner) == Tree.addr(@interfaces.fetch(interface).address)
     end
@@ -436,6 +651,246 @@ module PIM
       end
     end
 
+    # ---- The upstream machines.
+
+    # A group set of a Join/Prune to another router on iface: each entry
+    # an event of the upstream machine whose RPF' it goes to (4.5.4 to
+    # 4.5.7). An (S,G,rpt) machine is made, in NotPruned, when (*,G) is
+    # joined: it is there to override a Prune(S,G,rpt) for an S we want.
+    def overheard(set, at, ignored, message, iface, now)
+      return if ignored.include?(at)
+
+      g = set.group
+      return unless g.readable? && g.single?
+
+      group = Tree.addr(g.address)
+      to = Rpf.new(iface.name, iface.neighbors.nbr(Tree.addr(message.upstream.address)) ||
+                               Tree.addr(message.upstream.address))
+      entries = set.joins.each_with_index.map { [:join, _1, "#{at} join #{_2}"] } +
+                set.prunes.each_with_index.map { [:prune, _1, "#{at} prune #{_2}"] }
+      entries.reject { ignored.include?(_1.last) || !_1[1].readable? }.each do |how, source, _|
+        heard(how, source.kind, Tree.addr(source.address), group, to, message.holdtime, iface, now)
+      end
+    end
+
+    def heard(how, kind, s, group, to, holdtime, iface, now)
+      star = @up_star[group]
+      sg = @up_sg[[s, group]]
+      star = nil unless star&.joined? && rpf_prime_star(group) == to
+      sg = nil unless sg&.joined? && rpf_prime(s, group) == to
+      case [how, kind]
+      when %i[join star_g] then star&.see_join(now, [t_suppressed(iface), holdtime].min)
+      when %i[prune star_g]
+        star&.see_prune(now, t_override(iface))
+        @up_sg.each do |(src, g), m|
+          m.see_prune_star(now, t_override(iface)) if g == group && m.joined? && rpf_prime(src, g) == to
+        end
+      when %i[join sg] then sg&.see_join(now, [t_suppressed(iface), holdtime].min)
+      when %i[prune sg]
+        sg&.see_prune(now, t_override(iface))
+        rpt(s, group, to)&.see_prune_sg(now, t_override(iface))
+      when %i[join sg_rpt] then rpt(s, group, to)&.see_join_rpt(now)
+      when %i[prune sg_rpt]
+        sg&.see_prune_rpt(now, t_override(iface))
+        rpt(s, group, to)&.see_prune_rpt(now, t_override(iface))
+      end
+    end
+
+    # The (S,G,rpt) machine whose RPF'(S,G,rpt) is to; one made now is
+    # in RPTNotJoined unless (*,G) is joined, which it never is for an
+    # SSM group, and is forgotten at the next tidy.
+    def rpt(source, group, to)
+      return nil if rpf_prime_rpt(source, group) != to
+
+      @up_rpt[[source, group]] ||= fresh_rpt(source, group, @up_star[group]&.joined?)
+      @up_rpt[[source, group]]
+    end
+
+    # An (S,G,rpt) machine for an S first seen now, in the state it
+    # would have had all along: NotPruned when (*,G) was joined, which
+    # every S's is (4.5.7), else RPTNotJoined; and what it saw of the
+    # macros, as for an S with no state of its own.
+    def fresh_rpt(source, group, joined)
+      m = UpstreamRpt.new(joined ? UpstreamRpt::NOT_PRUNED : UpstreamRpt::RPT_NOT_JOINED)
+      star = rpf_prime_star(group)
+      m.seen = { rpt_join_desired: joined, prune_desired: false, olist: joined, rpf_rpt: star, rpf_star: star }
+      m
+    end
+
+    # Runs every upstream machine on the macros' edges, (*,G) first,
+    # then (S,G), then (S,G,rpt). Answers the changes and the sends.
+    def settle(now)
+      out = []
+      star_was = @up_star.transform_values(&:joined?)
+      star_groups.each { |g| out.concat(step(:star_g, nil, g, @up_star, g, now)) }
+      sg_keys.each { |s, g| out.concat(step(:sg, s, g, @up_sg, [s, g], now)) }
+      rpt_keys.each { |s, g| out.concat(step_rpt(s, g, star_was[g], now)) }
+      out
+    end
+
+    def star_groups
+      (@star.keys | @include_star.map(&:first) | @up_star.keys)
+    end
+
+    def sg_keys
+      (@sg.keys | @include_sg.map { _1.first(2) } | @up_sg.keys)
+    end
+
+    # The S of G "for which it has state" (4.5.6).
+    def rpt_keys
+      (@rpt.keys | @exclude.map { _1.first(2) } | @sg.keys | @include_sg.map { _1.first(2) } |
+       @up_sg.keys | @up_rpt.keys).reject { |_s, g| ssm?(g) }
+    end
+
+    # One (*,G) or (S,G) machine, Figures 5 and 6. JoinDesired -> False
+    # prunes where the last Join went; an RPF' change moves the Join.
+    # A change of RPF' by an Assert is 3e's; none happens before it.
+    def step(kind, source, group, table, k, now)
+      desired = kind == :star_g ? join_desired_star(group) : join_desired(source, group)
+      rpf = kind == :star_g ? rpf_prime_star(group) : rpf_prime(source, group)
+      m = table[k] ||= Upstream.new(period: @period)
+      before = m.state
+      out = []
+      if m.joined? && !desired
+        out << message(kind, :prune, source, group, m.rpf) if m.join_desired_false(now).include?(:send_prune)
+      elsif m.joined? && rpf != m.rpf
+        did = m.rpf_changes_not_due_to_assert(now)
+        out << message(kind, :join, source, group, rpf) if did.include?(:send_join)
+        out << message(kind, :prune, source, group, m.rpf) if did.include?(:send_prune_old)
+      elsif !m.joined? && desired
+        out << message(kind, :join, source, group, rpf) if m.join_desired_true(now).include?(:send_join)
+      end
+      m.rpf = rpf
+      out.unshift(UpstreamChange.new(kind, source, group, before, m.state)) if m.state != before
+      out.compact
+    end
+
+    # One (S,G,rpt) machine, Figure 7, on the edges of RPTJoinDesired(G),
+    # PruneDesired(S,G,rpt), inherited_olist(S,G,rpt) and RPF'(S,G,rpt)
+    # since it last looked.
+    def step_rpt(source, group, star_was, now)
+      m = @up_rpt[[source, group]] ||= fresh_rpt(source, group, star_was)
+      was = m.seen
+      now_seen = { rpt_join_desired: rpt_join_desired(group), prune_desired: prune_desired_rpt(source, group),
+                   olist: !inherited_olist_rpt(source, group).empty?,
+                   rpf_rpt: rpf_prime_rpt(source, group), rpf_star: rpf_prime_star(group) }
+      before = m.state
+      did = []
+      did += m.rpt_join_desired_false(now) if was[:rpt_join_desired] && !now_seen[:rpt_join_desired]
+      did += m.prune_desired_true(now) if !was[:prune_desired] && now_seen[:prune_desired]
+      if was[:prune_desired] && !now_seen[:prune_desired] && now_seen[:rpt_join_desired]
+        did += m.prune_desired_false(now)
+      end
+      did += m.inherited_olist_rpt_non_null(now) if !was[:olist] && now_seen[:olist]
+      if was[:rpf_rpt] != was[:rpf_star] && now_seen[:rpf_rpt] == now_seen[:rpf_star]
+        did += m.rpf_rpt_changes_to_rpf_star(now, t_override_for(now_seen[:rpf_rpt]))
+      end
+      m.seen = now_seen
+      out = []
+      out << UpstreamChange.new(:sg_rpt, source, group, before, m.state) if m.state != before
+      out << message(:sg_rpt, :prune, source, group, now_seen[:rpf_rpt]) if did.include?(:send_prune_rpt)
+      out << message(:sg_rpt, :join, source, group, now_seen[:rpf_rpt]) if did.include?(:send_join_rpt)
+      out.compact
+    end
+
+    # The sends of a fired upstream timer: a Join to RPF' on the Join
+    # Timer; on the Override Timer, a Join(S,G,rpt) to RPF'(S,G,rpt),
+    # only when that is RPF'(*,G) (4.5.7).
+    def fired_sends(key, machine, did)
+      kind, source, group = key
+      return [] unless did.include?(:send_join) || did.include?(:send_join_rpt)
+      return [message(kind, :join, source, group, machine.rpf)] unless kind == :sg_rpt
+
+      to = rpf_prime_rpt(source, group)
+      to == rpf_prime_star(group) ? [message(:sg_rpt, :join, source, group, to)] : []
+    end
+
+    # One entry of an upstream Join/Prune to rpf, or nil when RPF' is
+    # NULL. A (*,G) entry names RP(G), all zeros when it is not known
+    # (4.5.4); a Join(*,G) carries the Prune(S,G,rpt) entries of 4.5.6.
+    def message(kind, how, source, group, rpf)
+      return nil unless rpf && @interfaces.key?(rpf.interface)
+
+      entry = case kind
+              when :star_g then { source: @rp_set.rp(group) || zeros(group), wildcard: true, rpt: true }
+              when :sg_rpt then { source: source, rpt: true }
+              else source
+              end
+      joins = how == :join ? [entry] : []
+      prunes = how == :prune ? [entry] : []
+      prunes += periodic_prunes_rpt(group).map { { source: _1, rpt: true } } if kind == :star_g && how == :join
+      Outgoing.new(rpf, group, joins, prunes)
+    end
+
+    # An upstream entry before pack makes it a Send.
+    Outgoing = Data.define(:rpf, :group, :joins, :prunes)
+
+    # The Prune(S,G,rpt) entries a Join(*,G) carries (4.5.6).
+    def periodic_prunes_rpt(group)
+      star = rpf_prime_star(group)
+      rpt_keys.filter_map do |s, g|
+        next unless g == group
+
+        prune = if spt_bit(s, g) then star != rpf_prime(s, g)
+                elsif inherited_olist_rpt(s, g).empty? then true
+                else star != rpf_prime_rpt(s, g)
+                end
+        s if prune
+      end.sort_by { IPAddr.new(_1).to_i }
+    end
+
+    # Upstream entries as one Join/Prune per RPF', a group set per
+    # group, in the order they came; other actions first. An entry both
+    # joined and pruned in one call, a periodic Join and then the Prune
+    # when the last member left, keeps its last word.
+    def pack(actions)
+      outgoing, other = actions.partition { _1.is_a?(Outgoing) }
+      sends = outgoing.group_by(&:rpf).map do |rpf, list|
+        sets = list.group_by(&:group).map do |group, by|
+          last = {}
+          by.each do |o|
+            o.joins.each { last.delete(_1); last[_1] = :join }
+            o.prunes.each { last.delete(_1); last[_1] = :prune }
+          end
+          { group: "#{group}/#{IPAddr.new(group).ipv4? ? 32 : 128}",
+            joins: last.select { _2 == :join }.keys, prunes: last.select { _2 == :prune }.keys }
+        end
+        src = @interfaces.fetch(rpf.interface).address
+        Send.new(JoinPrune.new(upstream: rpf.address, holdtime: @holdtime, groups: sets), rpf.interface, src)
+      end
+      other + sends
+    end
+
+    def zeros(group)
+      IPAddr.new(group).ipv4? ? '0.0.0.0' : '::'
+    end
+
+    # t_override: rand(0, Effective_Override_Interval(I)) (4.11).
+    def t_override(iface)
+      @random.rand * iface.neighbors.effective_override_interval
+    end
+
+    def t_override_for(rpf)
+      iface = rpf && @interfaces[rpf.interface]
+      iface ? t_override(iface) : 0
+    end
+
+    # t_suppressed: rand(1.1 * t_periodic, 1.4 * t_periodic) when
+    # Suppression_Enabled(I), else 0 (4.11).
+    def t_suppressed(iface)
+      iface.neighbors.suppression_enabled? ? @period * (1.1 + (0.3 * @random.rand)) : 0
+    end
+
+    def upstream_machines
+      @up_star.map { |g, m| [[:star_g, nil, g], m] } +
+        @up_sg.map { |(s, g), m| [[:sg, s, g], m] } +
+        @up_rpt.map { |(s, g), m| [[:sg_rpt, s, g], m] }
+    end
+
+    def up_row(kind, source, group, m)
+      { kind: kind, source: source, group: group, state: m.state, rpf: m.rpf, join_timer: m.join_at }
+    end
+
     # J/P_Override_Interval(I) = Effective_Propagation_Delay(I) +
     # Effective_Override_Interval(I) (4.11), when the interface has more
     # than one neighbor; otherwise 0, "causing it to expire immediately"
@@ -489,13 +944,21 @@ module PIM
       DownstreamChange.new(interface, kind, source, group, from, to)
     end
 
-    # Drops machines back in NoInfo, which hold nothing.
+    # Drops machines that hold nothing: downstream ones in NoInfo,
+    # upstream ones NotJoined, and (S,G,rpt) ones that a fresh one would
+    # stand for.
     def tidy
       [@star, @sg, @rpt].each do |table|
         table.each_value { |by| by.delete_if { |_i, m| m.no_info? } }
         table.delete_if { |_k, by| by.empty? }
       end
       @echoes.delete_if { |m, _| m.no_info? }
+      @up_star.delete_if { |_g, m| m.no_info? }
+      @up_sg.delete_if { |_k, m| m.no_info? }
+      @up_rpt.delete_if do |(s, g), m|
+        m.state == UpstreamRpt::RPT_NOT_JOINED ||
+          (m.state == UpstreamRpt::NOT_PRUNED && m.override_at.nil? && m.seen == fresh_rpt(s, g, true).seen)
+      end
     end
   end
 end

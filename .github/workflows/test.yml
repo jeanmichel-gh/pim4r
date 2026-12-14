@@ -18,7 +18,8 @@ jobs:
   # The interop tier: the wire checks against FRR's pimd, natively, in
   # network namespaces. Root. PIM4R_REQUIRE_FRR makes a run that cannot
   # start FRR fail rather than omit. Step 2's Hello check is the first;
-  # step 3b's Join/Prune check, FRR's Joins to our Tree, the second.
+  # step 3b's Join/Prune check, FRR's Joins to our Tree, the second;
+  # step 3c's upstream check, our Tree's Joins to FRR, the third.
   interop:
     name: interop (root, FRR)
     runs-on: ubuntu-latest
@@ -45,6 +46,8 @@ jobs:
         run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/hello_wire_test.rb
       - name: The Join/Prune wire check, as root
         run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/join_prune_wire_test.rb
+      - name: The upstream wire check, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/upstream_wire_test.rb
       # What FRR this job ran (routescope protocol-conventions.md,
       # amendment 1's rule 5): native FRR's version, and any FRR image
       # with its digest. Images stay named by tag.
