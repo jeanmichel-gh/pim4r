@@ -133,12 +133,14 @@ pim/neighbors.rb    PIM::Neighbors: one interface's Hellos, neighbors, DR
 pim/tree.rb         PIM::Tree: the Tree Information Base (4.1), what
                     a Join/Prune does to it, its timers, the macros of
                     4.1.5, RPF', and the Join/Prunes it sends upstream;
-                    the DR's Registers and the RP's answer (4.4), and
-                    the Keepalive Timer from data (4.2)
+                    the DR's Registers and the RP's answer (4.4), the
+                    Asserts (4.6), and from data (4.2) the Keepalive
+                    Timer, Update_SPTbit and the Assert it starts
 pim/tree/           the machines Tree holds: downstream.rb, Figures 2
                     to 4 (4.5.1 to 4.5.3); upstream.rb, Figures 5 to 7
                     (4.5.4 to 4.5.7); register.rb, Figure 1 (4.4.1) and
-                    the Keepalive Timer; the Assert machines in 3e
+                    the Keepalive Timer; assert.rb, Figures 8 and 9
+                    (4.6.1, 4.6.2) and the assert metric (4.6.3)
 pim/mrib.rb         PIM::Mrib: the unicast routes RPF follows, static;
                     step 4's netlink adapter answers the same lookup
 pim/rp_set.rb       PIM::RpSet: static RPs, the BSR's set, the hash (4.7)
@@ -346,6 +348,7 @@ sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/hello_wire_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/join_prune_wire_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/upstream_wire_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/register_wire_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/assert_wire_test.rb
 ```
 
 On ospflab, run them under the VM's lock, as a gate:
@@ -444,7 +447,7 @@ joins.
 | 0. The kernel's contracts, measured in namespaces, each script kept as a test | Not started |
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
-| 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines; 3f the SPT and section 3 |
+| 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3 |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | Not started |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
@@ -482,4 +485,8 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   the owner's word; `develop-pim4r`'s push run green.
 - 2026-12-14: step 3d, the Register machine, the RP's answer to a
   Register with erratum 5342, the Keepalive Timer from data, and the
-  Register wire check both ways, opened as #9.
+  Register wire check both ways, opened as #9; merged the same day,
+  with the owner's word; `develop-pim4r`'s push run green.
+- 2026-12-14: step 3e, the (S,G) and (*,G) Assert machines, the assert
+  macros and metrics, Update_SPTbit and 4.2's data-triggered Assert,
+  and the Assert wire check both ways, opened as #10.

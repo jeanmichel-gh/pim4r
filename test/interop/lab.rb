@@ -142,10 +142,16 @@ class Lab
 
   # Our side, test/interop/hello_peer.rb, in our namespace with conf;
   # each JSON line it writes is yielded as it comes. Returns them all.
+  # Writes the file that an "on" step of hello_peer.rb's script waits
+  # for; ours passes the folder as "signals".
+  def signal(name)
+    FileUtils.touch(File.join(@dir, name))
+  end
+
   def ours(**conf)
     lines = []
     cmd = ['ip', 'netns', 'exec', @ours_ns, RbConfig.ruby, '-I', ROOT, "#{ROOT}/test/interop/hello_peer.rb",
-           JSON.generate({ address: OURS, interface: IF }.merge(conf))]
+           JSON.generate({ address: OURS, interface: IF, signals: @dir }.merge(conf))]
     Open3.popen2e(*cmd) do |_in, out, wait|
       out.each_line do |l|
         line = JSON.parse(l)

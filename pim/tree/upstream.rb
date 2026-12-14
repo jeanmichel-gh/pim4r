@@ -40,9 +40,13 @@ module PIM
       JOINED = :joined
 
       # rpf is the RPF' this machine last sent to, kept by PIM::Tree to
-      # see RPF' change; spt_bit is SPTbit(S,G) (4.2.2), set in 3f and
-      # cleared here when an (S,G) machine leaves Joined.
+      # see RPF' change; spt_bit is SPTbit(S,G), set by Tree's
+      # Update_SPTbit (4.2.2) and A6 (4.6.1), and cleared here when an
+      # (S,G) machine leaves Joined.
       attr_accessor :rpf, :spt_bit
+      # RPF' with no assert state, the MRIB's neighbor, when last seen:
+      # an RPF' change with this unchanged is due to an Assert.
+      attr_accessor :rpf_mrib
       attr_reader :state, :join_at
 
       # period is t_periodic (4.11).

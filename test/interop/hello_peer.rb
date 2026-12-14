@@ -30,8 +30,17 @@
 #   routes     the MRIB: [{"prefix", "interface", "next_hop"}]
 #   receiver   {"interface", "address"}: a LAN of local members, with
 #              no socket and no router, where this router is the DR
-#   script     [{"at": seconds, "include" or "clear": {"group", "source"}}]
-#              membership changes on the receiver LAN
+#   script     [{"at": seconds, or "on": a name, the step waiting for a
+#                file of that name in "signals", a folder the test
+#                writes to; and one of:
+#                "include" or "clear": {"group", "source"}, a membership
+#                change on the receiver LAN;
+#                "data": {"interface", "source", "group"}, a packet Tree
+#                is told of, as if it had arrived there;
+#                "assert": {"group", "source", "rpt", "preference",
+#                "metric"}, an Assert sent on our interface, not by Tree;
+#                "stop": true, the run ended there}]
+#   signals    the folder of "on" steps' files
 #   register_suppression, register_probe
 #              Tree's Register_Suppression_Time and Register_Probe_Time
 #   traffic    {"interface", "source", "group", "every", "from", "to"}:
@@ -95,9 +104,9 @@ n = PIM::Neighbors.new(
 
 tree = nil
 receiver = conf['receiver']
-if conf['rp']
+if conf['rp'] || conf['routes']
   rps = PIM::RpSet.new
-  rps.add(group: conf.fetch('rp_group', '224.0.0.0/4'), rp: conf['rp'])
+  rps.add(group: conf.fetch('rp_group', '224.0.0.0/4'), rp: conf['rp']) if conf['rp']
   mrib = PIM::Mrib.new
   conf.fetch('routes', []).each { mrib.add(_1['prefix'], interface: _1['interface'], next_hop: _1['next_hop']) }
   tree = PIM::Tree.new(rp_set: rps, mrib: mrib, period: conf.fetch('jp_period', PIM::Tree::T_PERIODIC),
@@ -130,7 +139,8 @@ act = lambda do |actions|
 end
 
 start = now
-script = conf.fetch('script', []).sort_by { _1['at'] }
+script, waiting = conf.fetch('script', []).partition { _1.key?('at') }
+script = script.sort_by { _1['at'] }
 traffic = conf['traffic']
 udp = nil
 if traffic && traffic['interface'] != receiver&.fetch('interface')
@@ -171,20 +181,34 @@ run = lambda do |deadline|
 
     act.call(n.tick(t)) if n.next_due && n.next_due <= t
     act.call(tree.tick(t)) if tree&.next_due && tree.next_due <= t
-    while script.first && start + script.first['at'] <= t
-      step = script.shift
-      what, m = step.key?('include') ? [:local_include, step['include']] : [:local_clear, step['clear']]
-      tree.public_send(what, receiver['interface'], m['group'], *m['source'])
-      out(event: 'Script', text: "#{what} #{m['group']} #{m['source']}".strip)
-      act.call(tree.refresh(t))
+    due = []
+    due << script.shift while script.first && start + script.first['at'] <= t
+    due += waiting.select { File.exist?(File.join(conf.fetch('signals'), _1['on'])) }
+    waiting -= due
+    break if due.any? { _1['stop'] }
+
+    due.each do |step|
+      if (d = step['data'])
+        out(event: 'Script', text: "data #{d['source']} -> #{d['group']} on #{d['interface']}")
+        act.call(tree.receive_data(source: d['source'], group: d['group'], interface: d['interface'], now: t))
+      elsif (a = step['assert'])
+        m = PIM::Assert.new(**a.transform_keys(&:to_sym))
+        sock.send(m.encode(src: address, dst: group), 0, dst)
+        out(event: 'Script', text: "send #{m.to_hash}", sent: m.to_shex, src: address)
+      else
+        what, m = step.key?('include') ? [:local_include, step['include']] : [:local_clear, step['clear']]
+        tree.public_send(what, receiver['interface'], m['group'], *m['source'])
+        out(event: 'Script', text: "#{what} #{m['group']} #{m['source']}".strip)
+        act.call(tree.refresh(t))
+      end
     end
     if next_packet && next_packet <= t
       send_packet.call(t)
       next_packet += traffic['every']
       next_packet = nil if traffic['to'] && next_packet > start + traffic['to']
     end
-    wait = [deadline, n.next_due, tree&.next_due, script.first && start + script.first['at'], next_packet]
-           .compact.min - now
+    wait = [deadline, n.next_due, tree&.next_due, script.first && start + script.first['at'], next_packet,
+            waiting.empty? ? nil : now + 0.1].compact.min - now
     next unless IO.select([sock], nil, nil, [wait, 0].max)
 
     data, = sock.recvfrom(65_535)
@@ -201,6 +225,7 @@ run = lambda do |deadline|
     act.call(tree.receive_join_prune(m, interface: ifname, src: src, dst: to, now: now)) if tree && m.is_a?(PIM::JoinPrune)
     act.call(tree.receive_register(m, src: src, dst: to, now: now)) if tree && m.is_a?(PIM::Register)
     act.call(tree.receive_register_stop(m, src: src, dst: to, now: now)) if tree && m.is_a?(PIM::RegisterStop)
+    act.call(tree.receive_assert(m, interface: ifname, src: src, dst: to, now: now)) if tree && m.is_a?(PIM::Assert)
   end
 end
 
@@ -210,7 +235,8 @@ state = { dr: n.dr, i_am_dr: n.i_am_dr?, genid: n.genid,
           neighbors: n.neighbors.map { _1.to_h.except(:since, :expires) },
           downstream: tree&.downstream&.map { _1.except(:expiry, :prune_pending) },
           upstream: tree&.upstream&.map { _1.except(:join_timer, :override_timer).merge(rpf: _1[:rpf]&.to_s) },
-          registers: tree&.registers&.map { _1.except(:register_stop_timer) } }
+          registers: tree&.registers&.map { _1.except(:register_stop_timer) },
+          asserts: tree&.asserts&.map { _1.except(:assert_timer).merge(metric: _1[:metric]&.to_s) } }
 out(state: state)
 act.call(n.stop(now))
 run.call(now + conf.fetch('after', 0))
