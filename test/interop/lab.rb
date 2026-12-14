@@ -53,6 +53,8 @@ class Lab
   OURS = '10.0.12.1'
   PEER = '10.0.12.2'
   IF = 'veth0'
+  LAN = 'lan0'
+  LAN_ADDRESS = '10.0.99.1'
 
   # :native or :image, or nil when neither can run.
   def self.mode
@@ -103,17 +105,29 @@ class Lab
     @mode = Lab.mode
   end
 
-  # frr: lines for FRR's interface veth0, after "ip pim".
-  def start(frr: [])
+  # frr: lines for FRR's interface veth0, after "ip pim"; global: lines
+  # before the interfaces; lan: when given, lines for a second FRR
+  # interface, LAN, with LAN_ADDRESS: a veth whose other end, in our
+  # namespace, is a LAN with no router, where a static group stands for
+  # a receiver.
+  def start(frr: [], global: [], lan: nil)
     cleanup
     sh "ip netns add #{@ours_ns}"
     sh "ip -n #{@ours_ns} link set lo up"
-    conf = ['frr defaults traditional', "hostname #{@name}", "interface #{IF}", ' ip pim', *frr.map { " #{_1}" }]
+    conf = ['frr defaults traditional', "hostname #{@name}", *global, "interface #{IF}", ' ip pim',
+            *frr.map { " #{_1}" }]
+    conf += ["interface #{LAN}", *lan.map { " #{_1}" }] if lan
     @mode == :native ? start_native(conf) : start_image(conf)
     sh "ip -n #{@ours_ns} addr add #{OURS}/24 dev #{IF}"
     sh "ip -n #{@ours_ns} link set #{IF} up"
     peer_sh "ip addr add #{PEER}/24 dev #{IF}"
     peer_sh "ip link set #{IF} up"
+    if lan
+      sh "ip link add #{LAN} netns #{@ours_ns} type veth peer name #{LAN} netns #{peer_netns}"
+      sh "ip -n #{@ours_ns} link set #{LAN} up"
+      peer_sh "ip addr add #{LAN_ADDRESS}/24 dev #{LAN}"
+      peer_sh "ip link set #{LAN} up"
+    end
     self
   end
 
@@ -157,6 +171,14 @@ class Lab
     frr_json('show ip pim neighbor detail json').fetch(IF, {}).select { _2.is_a?(Hash) }
   end
 
+  # A show command of FRR's, as text.
+  def frr_text(cmd) = vtysh(cmd)
+
+  # Configuration commands for FRR, in order, as in "configure".
+  def frr_config(*lines)
+    vtysh_args(['configure', *lines])
+  end
+
   # The FRR that ran, for the test's log.
   def frr_version
     vtysh('show version')[/FRRouting \S+/]
@@ -175,8 +197,12 @@ class Lab
   private
 
   def vtysh(cmd)
+    vtysh_args([cmd])
+  end
+
+  def vtysh_args(cmds)
     args = @mode == :native ? ['vtysh', '-N', @name] : ['docker', 'exec', container, 'vtysh']
-    out, = Open3.capture3(*args, '-c', cmd)
+    out, = Open3.capture3(*args, *cmds.flat_map { ['-c', _1] })
     out
   end
 
@@ -210,6 +236,9 @@ class Lab
     @pid = `docker inspect -f '{{.State.Pid}}' #{container}`.strip
     sh "ip link add #{IF} netns #{@ours_ns} type veth peer name #{IF} netns #{@pid}"
   end
+
+  # FRR's namespace, as ip link's netns takes it: a name or a pid.
+  def peer_netns = @mode == :native ? @peer_ns : @pid
 
   def peer_sh(cmd)
     sh(@mode == :native ? "ip -n #{@peer_ns} #{cmd.delete_prefix('ip ')}" : "nsenter -t #{@pid} -n #{cmd}")
