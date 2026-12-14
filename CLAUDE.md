@@ -128,7 +128,8 @@ pim/bootstrap.rb, assert.rb, candidate_rp_adv.rb
                     Bootstrap's ranges and RPs (RFC 5059 4.1), C-RP-Adv
                     (RFC 5059 4.2)
 pim/validation.rb   PIM::Validation: the receive rules, by finding
-pim/neighbors.rb    PIM::Neighbors: Hellos and the DR (4.3)
+pim/neighbors.rb    PIM::Neighbors: one interface's Hellos, neighbors, DR
+                    and LAN Prune Delay (4.3), on a manual clock
 pim/tree/           PIM::Tree: the nine machines and the macros
 pim/rp_set.rb       PIM::RpSet: static RPs, the BSR's set, the hash (4.7)
 pim/bsr.rb          PIM::Bsr (RFC 5059)
@@ -143,7 +144,9 @@ exe/                the programs
 test/unit/          the unit tier: one test file per source file
 test/unit/docs/     tests that hold docs/ to the code
 test/functional/    the functional tier: programs in one process
-test/interop/       the interop tier: against FRR's pimd, root
+test/interop/       the interop tier: against FRR's pimd, root. lab.rb
+                    runs FRR natively or from its image; hello_peer.rb
+                    is our side, Neighbors on a raw socket
 test/kernel/        step 0's measurements of the kernel, root
 test/support/       helpers for the tests
 test/fixtures/      captures of FRR's pimd and pim6d, and record-frr.sh,
@@ -285,8 +288,18 @@ bundle exec ruby test/run_unit.rb
 bundle exec ruby --enable-frozen-string-literal test/run_unit.rb
 ```
 
-The interop tier comes with step 2. A case there omits without FRR
-unless `PIM4R_REQUIRE_FRR` is set; CI sets it.
+The interop tier, as root:
+
+```sh
+sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/hello_wire_test.rb
+```
+
+A case there omits without root or FRR unless `PIM4R_REQUIRE_FRR=1`;
+CI sets it. `test/interop/lab.rb` runs FRR's `pimd` natively when it
+can, as CI does with the runner's package. Where AppArmor confines the
+native `pimd`, as on ospflab, it runs `quay.io/frrouting/frr:10.7.1`
+in a container instead. `PIM4R_FRR=native` or `image` picks one, and
+`PIM4R_FRR_IMAGE` another image.
 
 ## Rules for agents
 
@@ -369,7 +382,7 @@ joins.
 | --- | --- |
 | 0. The kernel's contracts, measured in namespaces, each script kept as a test | Not started |
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
-| 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Not started |
+| 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | Not started |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | Not started |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
@@ -389,3 +402,5 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
 - 2026-12-14: `develop-pim4r` cut from `master`'s first commit.
 - 2026-12-14: step 1, the codec, opened as #1 into `develop-pim4r`;
   merged the same day, its push run green.
+- 2026-12-14: step 2, `Neighbors` and the Hello wire check, opened as
+  #3 into `develop-pim4r`.
