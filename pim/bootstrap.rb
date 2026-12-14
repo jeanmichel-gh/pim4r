@@ -177,7 +177,9 @@ module PIM
       end
 
       def encode
-        @group.encode << [rp_count, frag_rp_count, @reserved].pack('CCn').b << @rps.map(&:encode).join.b
+        count = @rp_count || Codec.counted('RP count', @rps.size, Codec::U8)
+        frag = @frag_rp_count || Codec.counted('Frag RP count', @rps.size, Codec::U8)
+        @group.encode << [count, frag, @reserved].pack('CCn').b << @rps.map(&:encode).join.b
       end
 
       def to_shex

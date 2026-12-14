@@ -92,7 +92,9 @@ module PIM
       end
 
       def encode
-        @group.encode << [joined_count, pruned_count].pack('nn').b << (@joins + @prunes).map(&:encode).join.b
+        joined = @joined_count || Codec.counted('number of joined sources', @joins.size, Codec::U16)
+        pruned = @pruned_count || Codec.counted('number of pruned sources', @prunes.size, Codec::U16)
+        @group.encode << [joined, pruned].pack('nn').b << (@joins + @prunes).map(&:encode).join.b
       end
 
       def to_shex
@@ -190,7 +192,8 @@ module PIM
     end
 
     def body_octets
-      @upstream.encode << [@reserved2, num_groups, @holdtime].pack('CCn').b << @groups.map(&:encode).join.b
+      groups = @num_groups || Codec.counted('number of groups', @groups.size, Codec::U8)
+      @upstream.encode << [@reserved2, groups, @holdtime].pack('CCn').b << @groups.map(&:encode).join.b
     end
 
     def body_hash

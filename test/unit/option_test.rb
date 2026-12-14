@@ -102,4 +102,15 @@ class Option_Test < Test::Unit::TestCase
     assert_raise(ArgumentError) { Option.new(type: :nope) }
     assert_raise(ArgumentError) { Option.new(type: :holdtime, nope: 1) }
   end
+
+  # A value longer than 65535 octets: the length worked out from it
+  # cannot be sent, so encode raises, rather than send it mod 65536. A
+  # length given is sent as given.
+  def test_an_option_length_that_does_not_fit_raises
+    big = Option.new(type: 1234, value: 'x' * 65_536)
+    assert_raise(ArgumentError) { big.encode }
+    assert_equal '04d2ffff', Option.new(type: 1234, value: 'x' * 65_536, length: 0xffff).to_shex[0, 8]
+    assert_equal 65_539, Option.new(type: 1234, value: 'x' * 65_535).encode.bytesize
+  end
+
 end

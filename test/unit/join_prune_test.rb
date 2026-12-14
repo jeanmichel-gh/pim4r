@@ -112,4 +112,29 @@ class JoinPrune_Test < Test::Unit::TestCase
     assert_true JoinPrune.new(upstream: 'fe80::1').ipv6?
     assert_false JoinPrune.new(upstream: '10.0.0.1').ipv6?
   end
+
+  def groups(n) = (1..n).map { { group: "239.1.#{_1 / 256}.#{_1 % 256}/32" } }
+  def sources(n) = (1..n).map { { source: "10.#{_1 / 65_536}.#{(_1 / 256) % 256}.#{_1 % 256}/32" } }
+
+  # Num groups is 8 bits: 256 groups cannot be counted in it. Given, it
+  # is sent as given.
+  def test_a_group_count_that_does_not_fit_raises
+    assert_raise(ArgumentError) { JoinPrune.new(upstream: '10.0.0.1', groups: groups(256)).encode }
+    assert_equal 255, Message.new(JoinPrune.new(upstream: '10.0.0.1', groups: groups(255)).encode).num_groups
+    m = JoinPrune.new(upstream: '10.0.0.1', num_groups: 3, groups: groups(256))
+    assert_equal 3, m.encode.getbyte(4 + 6 + 1)
+  end
+
+  # Number of Joined and Pruned Sources are 16 bits.
+  def test_a_source_count_that_does_not_fit_raises
+    assert_raise(ArgumentError) do
+      JoinPrune::GroupSet.new(group: '239.1.1.1/32', joins: sources(65_536)).encode
+    end
+    assert_raise(ArgumentError) do
+      JoinPrune::GroupSet.new(group: '239.1.1.1/32', prunes: sources(65_536)).encode
+    end
+    set = JoinPrune::GroupSet.new(group: '239.1.1.1/32', joined_count: 1, joins: sources(65_536))
+    assert_equal [1, 0], set.encode.byteslice(8, 4).unpack('nn')
+  end
+
 end

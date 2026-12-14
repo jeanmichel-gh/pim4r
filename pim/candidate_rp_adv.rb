@@ -69,7 +69,8 @@ module PIM
     end
 
     def body_octets
-      [prefix_count, @priority, @holdtime].pack('CCn').b << @rp.encode << @groups.map(&:encode).join.b
+      count = @prefix_count || Codec.counted('prefix count', @groups.size, Codec::U8)
+      [count, @priority, @holdtime].pack('CCn').b << @rp.encode << @groups.map(&:encode).join.b
     end
 
     def body_hash

@@ -131,7 +131,7 @@ module PIM
     end
 
     def encode
-      [type, length].pack('nn').b << value_octets
+      [type, @length || Codec.counted('option length', value_octets.bytesize, Codec::U16)].pack('nn').b << value_octets
     end
 
     def to_shex

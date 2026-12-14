@@ -63,4 +63,12 @@ class Codec_Test < Test::Unit::TestCase
     assert_equal 'fd99::2', Codec.address_text(Codec.address_octets('fd99::2'))
     assert_raise(ArgumentError) { Codec.address_octets('not an address') }
   end
+
+  # A length or count worked out from the content must fit its field.
+  def test_counted_refuses_what_its_field_cannot_carry
+    assert_equal 255, Codec.counted('count', 255, Codec::U8)
+    e = assert_raise(ArgumentError) { Codec.counted('count', 256, Codec::U8) }
+    assert_match(/count worked out from the content, 256, does not fit its field \(at most 255\)/, e.message)
+  end
+
 end
