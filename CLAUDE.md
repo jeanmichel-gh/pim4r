@@ -110,11 +110,14 @@ pim/version.rb      PIM::VERSION
 pim/codec.rb        PIM::Codec: the field helpers and the checksum
 pim/address.rb      the encoded unicast, group and source addresses
                     (RFC 7761 4.9.1)
-pim/message.rb      PIM::Message: the header and the registry of types
-                    (4.9)
-pim/hello.rb        Hello and its options (4.9.2)
-pim/...             one file per message type: Register, Register-Stop,
-                    Join/Prune, Assert, Bootstrap, C-RP-Adv
+pim/message.rb      PIM::Message: the header, the checksum, the registry
+                    of types (4.9), and Message::Unknown
+pim/option.rb       PIM::Option: Hello's options (4.9.2)
+pim/hello.rb, register.rb, register_stop.rb, join_prune.rb,
+pim/bootstrap.rb, assert.rb, candidate_rp_adv.rb
+                    one file per message type: Join/Prune's group sets,
+                    Bootstrap's ranges and RPs (RFC 5059 4.1), C-RP-Adv
+                    (RFC 5059 4.2)
 pim/validation.rb   PIM::Validation: the receive rules, by finding
 pim/neighbors.rb    PIM::Neighbors: Hellos and the DR (4.3)
 pim/tree/           PIM::Tree: the nine machines and the macros
@@ -134,7 +137,8 @@ test/functional/    the functional tier: programs in one process
 test/interop/       the interop tier: against FRR's pimd, root
 test/kernel/        step 0's measurements of the kernel, root
 test/support/       helpers for the tests
-test/fixtures/      captures of FRR's pimd
+test/fixtures/      captures of FRR's pimd and pim6d, and record-frr.sh,
+                    which records them
 docs/               building-objects.md, then daemon.md, sim.md,
                     capture.md, fault-matrix.md
 ```
@@ -355,7 +359,7 @@ joins.
 | Step | Status |
 | --- | --- |
 | 0. The kernel's contracts, measured in namespaces, each script kept as a test | Not started |
-| 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Not started |
+| 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Not started |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | Not started |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | Not started |
@@ -374,3 +378,4 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
 ### The develop-pim4r branch, as it goes
 
 - 2026-12-14: `develop-pim4r` cut from `master`'s first commit.
+- 2026-12-14: step 1, the codec, opened as #1 into `develop-pim4r`.

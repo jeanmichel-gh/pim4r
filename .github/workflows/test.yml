@@ -1,0 +1,46 @@
+name: test
+
+# Each commit runs once: a pull request's commits through pull_request,
+# master and develop-pim4r through push (CLAUDE.md, "Branches"). A newer push
+# to a pull request cancels its older run; a run on master or develop-pim4r
+# is never cancelled. As rip4r's, with develop-pim4r beside master.
+on:
+  push:
+    branches: [master, develop-pim4r]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || ((github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop-pim4r') && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/develop-pim4r' }}
+
+jobs:
+  # The unit tier. Branch protection requires each of ruby 3.2 to 4.0
+  # on master and develop-pim4r. The interop tier, against FRR's pimd, comes
+  # with pim-sm.md's step 2, the first wire check.
+  ruby:
+    name: ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Quote versions: unquoted, YAML reads 4.0 as the number 4.
+        # From the gemspec's required_ruby_version, 3.2, to the newest.
+        ruby: ['3.2', '3.3', '3.4', '4.0']
+        experimental: [false]
+        include:
+          - ruby: head
+            experimental: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - name: Unit tests
+        run: bundle exec ruby test/run_unit.rb
+      - name: Unit tests with frozen string literals
+        # Catches code that mutates a string literal before Ruby freezes them.
+        run: bundle exec ruby --enable-frozen-string-literal test/run_unit.rb
