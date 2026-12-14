@@ -79,3 +79,10 @@ jobs:
       - name: Unit tests with frozen string literals
         # Catches code that mutates a string literal before Ruby freezes them.
         run: bundle exec ruby --enable-frozen-string-literal test/run_unit.rb
+      - name: Each unit test file alone
+        # Catches a source file that uses a class it does not require,
+        # which the whole suite hides by loading everything.
+        run: |
+          for f in $(find test/unit -name '*_test.rb' | sort); do
+            bundle exec ruby -I. "$f" > /tmp/alone.log 2>&1 || { echo "$f fails alone"; cat /tmp/alone.log; exit 1; }
+          done

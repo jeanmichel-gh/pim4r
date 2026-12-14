@@ -21,6 +21,7 @@
 #++
 
 require 'pim/message'
+require 'pim/option'
 
 module PIM
   # Candidate-RP-Advertisement, type 8 (RFC 5059 4.2): the prefix count,

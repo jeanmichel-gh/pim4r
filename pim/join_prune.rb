@@ -21,6 +21,7 @@
 #++
 
 require 'pim/message'
+require 'pim/option'
 
 module PIM
   # Join/Prune, type 3 (RFC 7761 4.9.5): the upstream neighbor, a

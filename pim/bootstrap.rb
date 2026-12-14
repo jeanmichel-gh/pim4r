@@ -21,6 +21,7 @@
 #++
 
 require 'pim/message'
+require 'pim/option'
 
 module PIM
   # Bootstrap, type 4 (RFC 5059 4.1): the N (No-Forward) bit in the
