@@ -147,10 +147,12 @@ module PIM
     end
 
     # MRT_TABLE when a table is named, MRT_INIT, MRT_PIM and MRT_ASSERT.
-    def start(pim: true, assert: false)
+    # wrvifwhole: MRT_PIM's value IGMPMSG_WRVIFWHOLE, which has the
+    # kernel send a wrong-VIF packet whole, as WRVIFWHOLE.
+    def start(pim: true, assert: false, wrvifwhole: false)
       set(MRT_TABLE, [@table].pack('L')) if @table
       set(MRT_INIT, [1].pack('i'))
-      set(MRT_PIM, [pim ? 1 : 0].pack('i'))
+      set(MRT_PIM, [wrvifwhole ? IGMPMSG_WRVIFWHOLE : (pim ? 1 : 0)].pack('i'))
       set(MRT_ASSERT, [assert ? 1 : 0].pack('i'))
       self
     end
