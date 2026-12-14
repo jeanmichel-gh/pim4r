@@ -33,6 +33,7 @@ require 'pim/validation'
 require 'pim/tree/downstream'
 require 'pim/tree/upstream'
 require 'pim/tree/register'
+require 'pim/tree/assert'
 
 module PIM
   # The Tree Information Base of RFC 7761 4.1: per (*,G), (S,G) and
@@ -41,11 +42,11 @@ module PIM
   #
   # It holds the downstream machines (4.5.1 to 4.5.3), the upstream
   # ones (4.5.4 to 4.5.7), the Register machine at a DR (4.4.1), what
-  # an RP does with a Register (4.4.2), the Keepalive Timers and the
-  # macros. The Assert machines (4.6) come in 3e: until then no assert
-  # is lost or won here, and the assert macros say so. The SPT bit and
-  # the rest of 4.2's forwarding rules come in 3f: until then no SPT
-  # bit is set, and receive_data runs only 4.2's Keepalive Timer rules.
+  # an RP does with a Register (4.4.2), the (S,G) and (*,G) Assert
+  # machines of each interface (4.6), the Keepalive Timers and the
+  # macros. Of 4.2's data rules it runs the Keepalive Timer's,
+  # Update_SPTbit and the Asserts a packet on a wrong interface starts;
+  # CheckSwitchToSpt and forwarding come in 3f.
   #
   # Like Neighbors, it has no socket, thread or clock of its own. It is
   # told the time with each call, and answers with actions. The owner
@@ -106,6 +107,9 @@ module PIM
     REGISTER_PROBE_TIME = 5
     # The register tunnel in an olist (4.4.1).
     REGISTER_VIF = 'pimreg'
+    # Assert_Time and Assert_Override_Interval (4.11).
+    ASSERT_TIME = 180
+    ASSERT_OVERRIDE_INTERVAL = 3
     # SwitchToSptDesired(S,G) (4.2.1): on the first packet, or never,
     # the "infinite threshold".
     SPT_SWITCH = %i[first_packet never].freeze
@@ -138,6 +142,12 @@ module PIM
       def to_s = "(#{source},#{group}) register: #{from} -> #{to}"
     end
 
+    # An Assert machine of interface changed state: kind is :star_g or
+    # :sg (4.6.1, 4.6.2).
+    AssertChange = Data.define(:kind, :source, :group, :interface, :from, :to) do
+      def to_s = "#{Tree.entry(kind, source, group)} assert on #{interface}: #{from} -> #{to}"
+    end
+
     # An upstream machine changed state: kind is :star_g, :sg or
     # :sg_rpt; source is nil for (*,G).
     UpstreamChange = Data.define(:kind, :source, :group, :from, :to) do
@@ -166,7 +176,8 @@ module PIM
     end
 
     attr_reader :rp_set, :ssm, :policy, :mrib, :period, :holdtime, :keepalive_period,
-                :register_suppression_time, :register_probe_time, :spt_switch
+                :register_suppression_time, :register_probe_time, :spt_switch, :assert_time,
+                :assert_override_interval
 
     # rp_set     RP(G), a PIM::RpSet
     # ssm        the SSM range, a PIM::Ssm (4.8)
@@ -181,11 +192,17 @@ module PIM
     #            seconds (4.11); the probe time under half the
     #            suppression time, as 4.11 requires
     # spt_switch :first_packet or :never, SwitchToSptDesired (4.2.1)
+    # assert_time, assert_override_interval
+    #            seconds (4.11), the second the shorter
     def initialize(rp_set: RpSet.new, ssm: Ssm.new, policy: :rfc, mrib: Mrib.new, random: Random.new,
                    period: T_PERIODIC, addresses: [], keepalive_period: KEEPALIVE_PERIOD,
                    register_suppression_time: REGISTER_SUPPRESSION_TIME, register_probe_time: REGISTER_PROBE_TIME,
-                   spt_switch: :first_packet)
+                   spt_switch: :first_packet, assert_time: ASSERT_TIME,
+                   assert_override_interval: ASSERT_OVERRIDE_INTERVAL)
       raise ArgumentError, "unknown policy #{policy.inspect}" unless Validation::POLICIES.include?(policy)
+      unless assert_override_interval < assert_time
+        raise ArgumentError, 'assert_override_interval must be under assert_time (4.11)'
+      end
       raise ArgumentError, "unknown spt_switch #{spt_switch.inspect}" unless SPT_SWITCH.include?(spt_switch)
       unless register_probe_time < register_suppression_time / 2.0
         raise ArgumentError, 'register_probe_time must be under half the register_suppression_time (4.11)'
@@ -203,6 +220,11 @@ module PIM
       @register_suppression_time = register_suppression_time
       @register_probe_time = register_probe_time
       @spt_switch = spt_switch
+      @assert_time = assert_time
+      @assert_override_interval = assert_override_interval
+      @assert_sg = {}                        # [s, g] => { interface => AssertMachine }
+      @assert_star = {}                      # g => { interface => AssertMachine }
+      @pending = []                          # what an event did, for the next tick
       @interfaces = {}
       @kat = {}                              # [s, g] => Keepalive
       @reg = {}                              # [s, g] => RegisterMachine
@@ -307,9 +329,14 @@ module PIM
     # What interface's PIM::Neighbors answered (NeighborUp, NeighborDown,
     # NeighborRestart, ...). A new GenID from RPF' brings the Join
     # forward to t_override (4.5.4, 4.5.5); a neighbor that came or went
-    # may move RPF'.
+    # may move RPF'. An assert winner gone or restarted ends the Loser
+    # state it won (4.6.1, 4.6.2).
     def neighbors_changed(interface, actions, now:)
       iface = @interfaces.fetch(interface) { raise ArgumentError, "no interface #{interface}" }
+      gone = (actions.grep(Neighbors::NeighborRestart) + actions.grep(Neighbors::NeighborDown)).map { Tree.addr(_1.address) }
+      assert_machines.each do |(kind, s, g, i), m|
+        lose(kind, s, g, i, m, now) if i == interface && gone.include?(m.winner)
+      end
       actions.grep(Neighbors::NeighborRestart).each do |r|
         to = Rpf.new(interface, Tree.addr(r.address))
         [@up_star, @up_sg].each do |table|
@@ -321,12 +348,14 @@ module PIM
 
     # ---- Data and Registers (4.2, 4.4).
 
-    # A data packet from source to group arrived on interface. 4.2's
-    # Keepalive Timer rules: restarted for a directly connected source
-    # on its RPF interface, and on the RPF interface when (S,G) is
-    # joined upstream and inherited_olist(S,G) is not NULL. The packet
-    # also counts for SwitchToSptDesired. The SPT bit and forwarding are
-    # 3f's.
+    # A data packet from source to group arrived on interface, as 4.2
+    # reads it: the Keepalive Timer restarted for a directly connected
+    # source on its RPF interface, and on the RPF interface when (S,G)
+    # is joined upstream and inherited_olist(S,G) is not NULL; then
+    # Update_SPTbit (4.2.2); then, when the RPF check fails on an
+    # interface of the olist, the Assert machine's data event (4.6.1,
+    # 4.6.2). The packet also counts for SwitchToSptDesired.
+    # CheckSwitchToSpt and forwarding are 3f's.
     def receive_data(source:, group:, interface:, now:)
       s, g = key(source, group)
       @seen << [s, g]
@@ -335,6 +364,9 @@ module PIM
       if interface == rpf && @up_sg[[s, g]]&.joined? && !inherited_olist(s, g).empty?
         kat(s, g, now, @keepalive_period)
       end
+      @pending.concat(settle(now))
+      update_spt_bit(s, g, interface)
+      data_assert(s, g, interface, now) if @interfaces.key?(interface)
       tick(now)
     end
 
@@ -410,6 +442,44 @@ module PIM
       actions.concat(tick(now))
     end
 
+    # ---- Receiving an Assert (4.6).
+
+    # An Assert received on interface from src. PIM::Validation drops
+    # one from a router with no Hello state (4.6). One naming a source
+    # goes to that (S,G) machine first; then, when it is an RPT assert
+    # and left the (S,G) machine in NoInfo before and after, to the
+    # (*,G) machine (4.6.2). Its metric's address is src.
+    def receive_assert(message, interface:, src:, now:, dst: nil)
+      iface = @interfaces.fetch(interface) { raise ArgumentError, "no interface #{interface}" }
+      findings = Validation.check(message, src: src, dst: dst, neighbor: iface.neighbors.neighbor?(src))
+      discard = Validation.discard?(findings, @policy)
+      actions = findings.empty? ? [] : [Findings.new(interface, src, findings, discard)]
+      return actions if discard || !message.group.readable? || !message.group.single? || !message.source.readable?
+
+      g = Tree.addr(message.group.address)
+      s = Tree.addr(message.source.address)
+      metric = AssertMetric.new(message.rpt?, message.preference, message.metric, Tree.addr(src))
+      sg_before = sg_after = AssertMachine::NO_INFO
+      unless IPAddr.new(s).to_i.zero?
+        m = assert_machine(:sg, s, g, interface)
+        sg_before = m.state
+        did = m.receive(now, metric: metric, my: my_assert_metric(s, g, interface),
+                             could: could_assert(s, g, interface), tracking: assert_tracking_desired(s, g, interface),
+                             me: spt_assert_metric(s, interface))
+        @pending.concat(assert_did(:sg, s, g, interface, m, sg_before, did))
+        sg_after = m.state
+      end
+      if message.rpt? && sg_before == AssertMachine::NO_INFO && sg_after == AssertMachine::NO_INFO
+        m = assert_machine(:star_g, nil, g, interface)
+        before = m.state
+        did = m.receive(now, metric: metric, my: my_assert_metric_star(g, interface),
+                             could: could_assert_star(g, interface),
+                             tracking: assert_tracking_desired_star(g, interface), me: rpt_assert_metric(g, interface))
+        @pending.concat(assert_did(:star_g, nil, g, interface, m, before, did))
+      end
+      actions.concat(tick(now))
+    end
+
     # ---- Receiving a Join/Prune (4.5).
 
     # A Join/Prune received on interface from src. It is checked by
@@ -453,7 +523,8 @@ module PIM
     # due at now, in time order, running the upstream machines again
     # after each; answers what to send and what changed.
     def tick(now)
-      actions = []
+      actions = @pending
+      @pending = []
       loop do
         actions.concat(settle(now))
         key, machine, side = timed.select { _1[1].due && _1[1].due.first <= now }.min_by { _1[1].due.first }
@@ -474,6 +545,8 @@ module PIM
         when :register
           actions << RegisterChange.new(key[1], key[2], before, machine.state) if machine.state != before
           actions << null_register(key[1], key[2]) if did.include?(:send_null_register)
+        when :assert
+          actions.concat(assert_did(*key, machine, before, did))
         end
       end
       tidy
@@ -517,6 +590,25 @@ module PIM
     # The state of the (S,G) Register machine (4.4.1).
     def register_state(source, group)
       @reg[key(source, group)]&.state || RegisterMachine::NO_INFO
+    end
+
+    # Every Assert machine held, as hashes: kind, source (nil for
+    # (*,G)), group, interface, state, AssertWinner, AssertWinnerMetric
+    # and the Assert Timer's clock time.
+    def asserts
+      assert_machines.map do |(kind, s, g, i), m|
+        { kind: kind, source: s, group: g, interface: i, state: m.state, winner: m.winner,
+          metric: m.winner_metric, assert_timer: m.at }
+      end
+    end
+
+    # The state of the (S,G) or (*,G) Assert machine on interface.
+    def assert_state(source, group, interface)
+      @assert_sg.dig(key(source, group), interface)&.state || AssertMachine::NO_INFO
+    end
+
+    def assert_state_star(group, interface)
+      @assert_star.dig(Tree.addr(group), interface)&.state || AssertMachine::NO_INFO
     end
 
     # The clock time KeepaliveTimer(S,G) expires, or nil.
@@ -565,34 +657,122 @@ module PIM
       @interfaces.fetch(interface).neighbors.i_am_dr?
     end
 
-    # The assert state (4.6.5) is 3e's. Until then no assert is lost
-    # here, and there is no winner.
+    # ---- The assert macros (4.6.5) and metrics (4.6.3). Without an
+    # interface, a lost_assert is the set of interfaces where it holds.
+
     def lost_assert_star(group, interface = nil)
-      interface ? false : []
+      return interfaces.select { lost_assert_star(group, _1) } unless interface
+      return false if rpf_interface_rp(group) == interface
+
+      w = assert_winner_star(group, interface)
+      !w.nil? && !me?(w, interface)
     end
 
-    def lost_assert(_source, _group, interface = nil)
-      interface ? false : []
+    # lost_assert(S,G,I), with erratum 7857's parentheses.
+    def lost_assert(source, group, interface = nil)
+      return interfaces.select { lost_assert(source, group, _1) } unless interface
+      return false if rpf_interface(source) == interface
+
+      w = assert_winner(source, group, interface)
+      !w.nil? && !me?(w, interface) &&
+        assert_winner_metric(source, group, interface).better_than?(spt_assert_metric(source, interface))
     end
 
-    def lost_assert_rpt(_source, _group, interface = nil)
-      interface ? false : []
+    def lost_assert_rpt(source, group, interface = nil)
+      return interfaces.select { lost_assert_rpt(source, group, _1) } unless interface
+      if rpf_interface_rp(group) == interface || (rpf_interface(source) == interface && spt_bit(source, group))
+        return false
+      end
+
+      w = assert_winner(source, group, interface)
+      !w.nil? && !me?(w, interface)
     end
 
-    def assert_winner_star(_group, _interface)
-      nil
+    # AssertWinner(*,G,I): nil (NULL) in NoInfo.
+    def assert_winner_star(group, interface)
+      @assert_star.dig(Tree.addr(group), interface)&.winner
     end
 
-    def assert_winner(_source, _group, _interface)
-      nil
+    def assert_winner(source, group, interface)
+      @assert_sg.dig(key(source, group), interface)&.winner
     end
 
-    def i_am_assert_loser_star(_group, _interface)
-      false
+    # AssertWinnerMetric: infinite in NoInfo.
+    def assert_winner_metric_star(group, interface)
+      @assert_star.dig(Tree.addr(group), interface)&.winner_metric || AssertMetric.infinite
     end
 
-    def i_am_assert_loser(_source, _group, _interface)
-      false
+    def assert_winner_metric(source, group, interface)
+      @assert_sg.dig(key(source, group), interface)&.winner_metric || AssertMetric.infinite
+    end
+
+    def i_am_assert_loser_star(group, interface)
+      assert_state_star(group, interface) == AssertMachine::LOSER
+    end
+
+    def i_am_assert_loser(source, group, interface)
+      assert_state(source, group, interface) == AssertMachine::LOSER
+    end
+
+    # CouldAssert(S,G,I) (4.6.1).
+    def could_assert(source, group, interface)
+      return false unless spt_bit(source, group) && rpf_interface(source) != interface
+
+      ((((joins_star(group) - prunes_rpt(source, group)) | (pim_include_star(group) - pim_exclude(source, group))) -
+        lost_assert_star(group)) | joins(source, group) | pim_include(source, group)).include?(interface)
+    end
+
+    # AssertTrackingDesired(S,G,I) (4.6.1).
+    def assert_tracking_desired(source, group, interface)
+      ((((joins_star(group) - prunes_rpt(source, group)) | (pim_include_star(group) - pim_exclude(source, group))) -
+        lost_assert_star(group)) | joins(source, group)).include?(interface) ||
+        (local_receiver_include(source, group, interface) &&
+         (i_am_dr(interface) || me?(assert_winner(source, group, interface), interface))) ||
+        (rpf_interface(source) == interface && join_desired(source, group)) ||
+        (rpf_interface_rp(group) == interface && join_desired_star(group) && !spt_bit(source, group))
+    end
+
+    # CouldAssert(*,G,I) (4.6.2).
+    def could_assert_star(group, interface)
+      (joins_star(group) | pim_include_star(group)).include?(interface) && rpf_interface_rp(group) != interface
+    end
+
+    # AssertTrackingDesired(*,G,I) (4.6.2).
+    def assert_tracking_desired_star(group, interface)
+      could_assert_star(group, interface) ||
+        (local_receiver_include_star(group, interface) &&
+         (i_am_dr(interface) || me?(assert_winner_star(group, interface), interface))) ||
+        (rpf_interface_rp(group) == interface && rpt_join_desired(group))
+    end
+
+    # my_assert_metric(S,G,I) (4.6.3).
+    def my_assert_metric(source, group, interface)
+      if could_assert(source, group, interface) then spt_assert_metric(source, interface)
+      elsif could_assert_star(group, interface) then rpt_assert_metric(group, interface)
+      else AssertMetric.infinite
+      end
+    end
+
+    # The (*,G) machine's own metric, which 4.6.2 names
+    # my_assert_metric(*,G,I) and does not spell out: as 4.6.3's,
+    # without the (S,G) line.
+    def my_assert_metric_star(group, interface)
+      could_assert_star(group, interface) ? rpt_assert_metric(group, interface) : AssertMetric.infinite
+    end
+
+    # spt_assert_metric(S,I) = {0, MRIB.pref(S), MRIB.metric(S),
+    # my_ip_address(I)} (4.6.3).
+    def spt_assert_metric(source, interface)
+      AssertMetric.new(false, *route_metric(source), Tree.addr(@interfaces.fetch(interface).address))
+    end
+
+    # rpt_assert_metric(G,I) = {1, MRIB.pref(RP(G)), MRIB.metric(RP(G)),
+    # my_ip_address(I)} (4.6.3); with no RP, the preference and metric
+    # are infinite.
+    def rpt_assert_metric(group, interface)
+      rp = @rp_set.rp(group)
+      pref, metric = rp ? route_metric(rp) : [Codec::U31, Codec::U32]
+      AssertMetric.new(true, pref, metric, Tree.addr(@interfaces.fetch(interface).address))
     end
 
     # KeepaliveTimer(S,G) is running (4.1.3).
@@ -637,6 +817,12 @@ module PIM
     end
 
     # ---- RPF (4.1.5, 4.1.6).
+
+    # RPF_interface(RP(G)), nil without an RP.
+    def rpf_interface_rp(group)
+      rp = @rp_set.rp(group)
+      rp && rpf_interface(rp)
+    end
 
     # RPF_interface(A): the MRIB route's interface, when PIM runs on it;
     # nil for this router's own address and when there is no route.
@@ -830,6 +1016,7 @@ module PIM
       s = Tree.addr(source.address)
       case [how, source.kind]
       when %i[join star_g]
+        lose_on_join(:star_g, nil, group, i, now)
         @star[group][i] ||= Downstream.new
         @star[group][i].receive_join(now, holdtime)
         @rpt.each { |(_, g), by| by[i]&.receive_join_star_g(now) if g == group }
@@ -838,6 +1025,7 @@ module PIM
         m.receive_prune(now, override: override(iface), echo: multi?(iface))
         @echoes[m] = [group_address, source, holdtime] if m.state == Downstream::PRUNE_PENDING
       when %i[join sg]
+        lose_on_join(:sg, s, group, i, now)
         (@sg[[s, group]][i] ||= Downstream.new).receive_join(now, holdtime)
       when %i[prune sg]
         m = @sg[[s, group]][i] or return
@@ -919,8 +1107,24 @@ module PIM
     # Runs every Register machine, then every upstream machine, on the
     # macros' edges: (*,G), then (S,G), whose olist holds the register
     # tunnel, then (S,G,rpt). Answers the changes and the sends.
+    #
+    # The Assert machines run first: their state moves olists and RPF'.
+    # Since an upstream change can move an assert macro in turn, it
+    # runs again until a pass changes nothing.
     def settle(now)
       out = []
+      8.times do
+        pass = settle_once(now)
+        return out.concat(pass) if pass.empty?
+
+        out.concat(pass)
+      end
+      raise 'Tree#settle: no fixed point after 8 passes'
+    end
+
+    def settle_once(now)
+      out = []
+      assert_machines.each { |(kind, s, g, i), m| out.concat(step_assert(kind, s, g, i, m, now)) }
       (@kat.keys | @reg.keys).each { |s, g| out.concat(step_register(s, g, now)) }
       star_was = @up_star.transform_values(&:joined?)
       star_groups.each { |g| out.concat(step(:star_g, nil, g, @up_star, g, now)) }
@@ -960,6 +1164,157 @@ module PIM
       m.state == before ? [] : [RegisterChange.new(source, group, before, m.state)]
     end
 
+    # ---- The Assert machines (4.6).
+
+    # [[kind, source, group, interface], machine] for every one held.
+    def assert_machines
+      list = []
+      @assert_sg.each { |(s, g), by| by.each { |i, m| list << [[:sg, s, g, i], m] } }
+      @assert_star.each { |g, by| by.each { |i, m| list << [[:star_g, nil, g, i], m] } }
+      list
+    end
+
+    def assert_machine(kind, source, group, interface)
+      table = kind == :sg ? (@assert_sg[[source, group]] ||= {}) : (@assert_star[group] ||= {})
+      table[interface] ||= AssertMachine.new(kind, assert_time: @assert_time,
+                                                   override_interval: @assert_override_interval).tap do |m|
+        m.upstream = assert_upstream?(kind, source, group, interface)
+      end
+    end
+
+    def assert_upstream?(kind, source, group, interface)
+      (kind == :sg ? rpf_interface(source) : rpf_interface_rp(group)) == interface
+    end
+
+    # One Assert machine on the macros: in Winner, CouldAssert -> FALSE;
+    # in Loser, AssertTrackingDesired -> FALSE, my metric now better than
+    # the winner's, or the RPF interface no longer this one.
+    def step_assert(kind, source, group, interface, m, now)
+      before = m.state
+      up = assert_upstream?(kind, source, group, interface)
+      sg = kind == :sg
+      did = case m.state
+            when AssertMachine::WINNER
+              could = sg ? could_assert(source, group, interface) : could_assert_star(group, interface)
+              could ? [] : m.could_assert_false(now)
+            when AssertMachine::LOSER
+              tracking = sg ? assert_tracking_desired(source, group, interface) :
+                              assert_tracking_desired_star(group, interface)
+              my = sg ? my_assert_metric(source, group, interface) : my_assert_metric_star(group, interface)
+              !tracking || my.better_than?(m.winner_metric) || (m.upstream && !up) ? m.lose_loser(now) : []
+            else []
+            end
+      m.upstream = up
+      assert_did(kind, source, group, interface, m, before, did)
+    end
+
+    # A5 on an event outside the macros: a Join to this router, the
+    # winner gone or restarted.
+    def lose(kind, source, group, interface, m, now)
+      before = m.state
+      @pending.concat(assert_did(kind, source, group, interface, m, before, m.lose_loser(now)))
+    end
+
+    # A Join(S,G) or Join(*,G) to this router on interface ends the
+    # Loser state of its machine there (4.6.1, 4.6.2).
+    def lose_on_join(kind, source, group, interface, now)
+      m = kind == :sg ? @assert_sg.dig([source, group], interface) : @assert_star.dig(group, interface)
+      lose(kind, source, group, interface, m, now) if m
+    end
+
+    # The change, the sends and A6's SPT bit of what a machine did.
+    def assert_did(kind, source, group, interface, m, before, did)
+      out = []
+      out << AssertChange.new(kind, source, group, interface, before, m.state) if m.state != before
+      out << assert_send(kind, source, group, interface) if did.include?(:send_assert)
+      out << assert_cancel(kind, source, group, interface) if did.include?(:send_cancel)
+      if did.include?(:set_spt_bit) && rpf_interface(source) == interface && @up_sg[[source, group]]&.joined?
+        @up_sg[[source, group]].spt_bit = true
+      end
+      out
+    end
+
+    # Assert(S,G): the RPT bit clear, spt_assert_metric(S,I); Assert(*,G):
+    # the RPT bit set, a source of zero, rpt_assert_metric(G,I) (4.9.6).
+    def assert_send(kind, source, group, interface)
+      metric = kind == :sg ? spt_assert_metric(source, interface) : rpt_assert_metric(group, interface)
+      message = Assert.new(group: group_prefix(group), source: source || zeros(group), rpt: metric.rpt,
+                           preference: metric.preference, metric: metric.metric)
+      Send.new(message, interface, @interfaces.fetch(interface).address)
+    end
+
+    # AssertCancel(S,G) names S, AssertCancel(*,G) zero: the RPT bit and
+    # the infinite metric (4.6.4).
+    def assert_cancel(kind, source, group, interface)
+      inf = AssertMetric.infinite
+      message = Assert.new(group: group_prefix(group), source: (kind == :sg ? source : zeros(group)), rpt: true,
+                           preference: inf.preference, metric: inf.metric)
+      Send.new(message, interface, @interfaces.fetch(interface).address)
+    end
+
+    # Update_SPTbit(S,G,iif) (4.2.2).
+    def update_spt_bit(source, group, iif)
+      m = @up_sg[[source, group]]
+      return unless m&.joined? && iif == rpf_interface(source) && join_desired(source, group)
+
+      prime = rpf_prime(source, group)
+      return unless directly_connected(source) || rpf_interface(source) != rpf_interface_rp(group) ||
+                    inherited_olist_rpt(source, group).empty? ||
+                    (prime == rpf_prime_star(group) && !prime.nil?) || i_am_assert_loser(source, group, iif)
+
+      m.spt_bit = true
+    end
+
+    # 4.2's "RPF check failed" branch: data on an interface of the
+    # olist is the Assert machine's data event, when CouldAssert holds.
+    def data_assert(source, group, iif, now)
+      spt = spt_bit(source, group)
+      return if (iif == rpf_interface(source) && spt) || (iif == rpf_interface_rp(group) && !spt)
+
+      if spt && inherited_olist(source, group).include?(iif)
+        return unless could_assert(source, group, iif)
+
+        m = assert_machine(:sg, source, group, iif)
+        kind = :sg
+        me = spt_assert_metric(source, iif)
+      elsif !spt && inherited_olist_rpt(source, group).include?(iif)
+        return unless could_assert_star(group, iif)
+
+        m = assert_machine(:star_g, nil, group, iif)
+        kind = :star_g
+        me = rpt_assert_metric(group, iif)
+      else
+        return
+      end
+      before = m.state
+      @pending.concat(assert_did(kind, kind == :sg ? source : nil, group, iif, m, before, m.data_arrives(now, me)))
+    end
+
+    # MRIB.pref(A) and MRIB.metric(A): 0 for this router's own address
+    # and where the MRIB has no value; infinite with no route.
+    def route_metric(address)
+      return [0, 0] if mine?(address)
+
+      route = @mrib.lookup(address) or return [Codec::U31, Codec::U32]
+      [route.pref || 0, route.metric || 0]
+    end
+
+    # RPF'(S,G) and RPF'(*,G) with no assert state: the MRIB's neighbor.
+    def rpf_mrib(source)
+      i = rpf_interface(source)
+      i && rpf_neighbor(i, source)
+    end
+
+    def rpf_mrib_star(group)
+      rp = @rp_set.rp(group)
+      i = rp && rpf_interface(rp)
+      i && rpf_neighbor(i, rp)
+    end
+
+    def group_prefix(group)
+      "#{group}/#{IPAddr.new(group).ipv4? ? 32 : 128}"
+    end
+
     def kat(source, group, now, period)
       (@kat[[source, group]] ||= Keepalive.new(nil)).set(now, period)
     end
@@ -993,15 +1348,20 @@ module PIM
 
     # One (*,G) or (S,G) machine, Figures 5 and 6. JoinDesired -> False
     # prunes where the last Join went; an RPF' change moves the Join.
-    # A change of RPF' by an Assert is 3e's; none happens before it.
+    # An RPF' change is due to an Assert when the MRIB's neighbor, the
+    # RPF' with no assert state, stayed the same: then the Join Timer
+    # comes forward to t_override, and the next Join goes to the winner.
     def step(kind, source, group, table, k, now)
       desired = kind == :star_g ? join_desired_star(group) : join_desired(source, group)
       rpf = kind == :star_g ? rpf_prime_star(group) : rpf_prime(source, group)
+      plain = kind == :star_g ? rpf_mrib_star(group) : rpf_mrib(source)
       m = table[k] ||= Upstream.new(period: @period)
       before = m.state
       out = []
       if m.joined? && !desired
         out << message(kind, :prune, source, group, m.rpf) if m.join_desired_false(now).include?(:send_prune)
+      elsif m.joined? && rpf != m.rpf && plain == m.rpf_mrib
+        m.rpf_changes_due_to_assert(now, t_override_for(rpf))
       elsif m.joined? && rpf != m.rpf
         did = m.rpf_changes_not_due_to_assert(now)
         out << message(kind, :join, source, group, rpf) if did.include?(:send_join)
@@ -1010,6 +1370,7 @@ module PIM
         out << message(kind, :join, source, group, rpf) if m.join_desired_true(now).include?(:send_join)
       end
       m.rpf = rpf
+      m.rpf_mrib = plain
       out.unshift(UpstreamChange.new(kind, source, group, before, m.state)) if m.state != before
       out.compact
     end
@@ -1138,7 +1499,8 @@ module PIM
         @up_sg.map { |(s, g), m| [[:sg, s, g], m, :up] } +
         @up_rpt.map { |(s, g), m| [[:sg_rpt, s, g], m, :up] } +
         @reg.map { |(s, g), m| [[:sg, s, g], m, :register] } +
-        @kat.map { |(s, g), m| [[:sg, s, g], m, :keepalive] }
+        @kat.map { |(s, g), m| [[:sg, s, g], m, :keepalive] } +
+        assert_machines.map { [*_1, :assert] }
     end
 
     def up_row(kind, source, group, m)
@@ -1209,6 +1571,10 @@ module PIM
       @echoes.delete_if { |m, _| m.no_info? }
       @kat.delete_if { |_k, m| m.no_info? }
       @reg.delete_if { |_k, m| m.no_info? }
+      [@assert_sg, @assert_star].each do |table|
+        table.each_value { |by| by.delete_if { |_i, m| m.no_info? } }
+        table.delete_if { |_k, by| by.empty? }
+      end
       @up_star.delete_if { |_g, m| m.no_info? }
       @up_sg.delete_if { |_k, m| m.no_info? }
       @up_rpt.delete_if do |(s, g), m|
