@@ -44,9 +44,10 @@ module PIM
   # ones (4.5.4 to 4.5.7), the Register machine at a DR (4.4.1), what
   # an RP does with a Register (4.4.2), the (S,G) and (*,G) Assert
   # machines of each interface (4.6), the Keepalive Timers and the
-  # macros. Of 4.2's data rules it runs the Keepalive Timer's,
-  # Update_SPTbit and the Asserts a packet on a wrong interface starts;
-  # CheckSwitchToSpt and forwarding come in 3f.
+  # macros. It runs 4.2's data rules: the Keepalive Timer,
+  # Update_SPTbit, the RPF check with CheckSwitchToSpt, the Asserts a
+  # packet on a wrong interface starts, and the olist it is forwarded
+  # on.
   #
   # Like Neighbors, it has no socket, thread or clock of its own. It is
   # told the time with each call, and answers with actions. The owner
@@ -131,6 +132,14 @@ module PIM
       def to_s = "send #{message} to #{dst} from #{src}"
     end
 
+    # A data packet from source to group that arrived on iif, to
+    # forward on olist (4.2): inherited_olist(S,G) on (S,G) state,
+    # inherited_olist(S,G,rpt) on (*,G) state, without iif. The
+    # register tunnel, REGISTER_VIF, in olist is encapsulate's.
+    Forward = Data.define(:source, :group, :iif, :olist) do
+      def to_s = "forward (#{source},#{group}) from #{iif} on [#{olist.join(', ')}]"
+    end
+
     # The RP forwards a Register's inner packet from source to group on
     # olist, inherited_olist(S,G,rpt) (4.4.2).
     Decapsulate = Data.define(:source, :group, :olist) do
@@ -203,7 +212,7 @@ module PIM
       unless assert_override_interval < assert_time
         raise ArgumentError, 'assert_override_interval must be under assert_time (4.11)'
       end
-      raise ArgumentError, "unknown spt_switch #{spt_switch.inspect}" unless SPT_SWITCH.include?(spt_switch)
+      check_spt_switch(spt_switch)
       unless register_probe_time < register_suppression_time / 2.0
         raise ArgumentError, 'register_probe_time must be under half the register_suppression_time (4.11)'
       end
@@ -352,10 +361,13 @@ module PIM
     # reads it: the Keepalive Timer restarted for a directly connected
     # source on its RPF interface, and on the RPF interface when (S,G)
     # is joined upstream and inherited_olist(S,G) is not NULL; then
-    # Update_SPTbit (4.2.2); then, when the RPF check fails on an
-    # interface of the olist, the Assert machine's data event (4.6.1,
-    # 4.6.2). The packet also counts for SwitchToSptDesired.
-    # CheckSwitchToSpt and forwarding are 3f's.
+    # Update_SPTbit (4.2.2); then the RPF check: on RPF_interface(S)
+    # with the SPT bit, forwarded on inherited_olist(S,G); on
+    # RPF_interface(RP(G)) without it, on inherited_olist(S,G,rpt), and
+    # CheckSwitchToSpt (4.2.1); on any other interface of the olist,
+    # the Assert machine's data event (4.6.1, 4.6.2). The packet also
+    # counts for SwitchToSptDesired. Answers a Forward unless its olist,
+    # without the interface, is empty.
     def receive_data(source:, group:, interface:, now:)
       s, g = key(source, group)
       @seen << [s, g]
@@ -366,8 +378,19 @@ module PIM
       end
       @pending.concat(settle(now))
       update_spt_bit(s, g, interface)
-      data_assert(s, g, interface, now) if @interfaces.key?(interface)
-      tick(now)
+      spt = spt_bit(s, g)
+      olist = if !rpf.nil? && interface == rpf && spt
+                inherited_olist(s, g)
+              elsif interface == rpf_interface_rp(g) && !spt
+                check_switch_to_spt(s, g, now)
+                inherited_olist_rpt(s, g)
+              else
+                data_assert(s, g, interface, now) if @interfaces.key?(interface)
+                []
+              end
+      olist -= [interface]
+      forward = olist.empty? ? [] : [Forward.new(s, g, interface, olist)]
+      forward + tick(now)
     end
 
     # The Register that carries packet, an IP packet from S to G, while
@@ -794,6 +817,21 @@ module PIM
       !i.nil? && !ssm?(group) && i_am_dr(i) && keepalive_timer_running(source, group) && directly_connected(source)
     end
 
+    # SwitchToSptDesired's policy, :first_packet or :never; a change
+    # holds from the next packet.
+    def spt_switch=(value)
+      check_spt_switch(value)
+      @spt_switch = value
+    end
+
+    # CheckSwitchToSpt(S,G) (4.2.1): the Keepalive Timer started, which
+    # makes the SPT switch, when a local receiver wants S on G and the
+    # policy wants the switch.
+    def check_switch_to_spt(source, group, now)
+      wanted = (pim_include_star(group) - pim_exclude(source, group)) | pim_include(source, group)
+      kat(source, group, now, @keepalive_period) if !wanted.empty? && switch_to_spt_desired(source, group)
+    end
+
     # SwitchToSptDesired(S,G) (4.2.1): with :first_packet, once a packet
     # from S to G was received, a Register's included.
     def switch_to_spt_desired(source, group)
@@ -805,7 +843,7 @@ module PIM
       (3 * @register_suppression_time) + @register_probe_time
     end
 
-    # SPTbit(S,G) (4.2.2), set in 3f.
+    # SPTbit(S,G) (4.2.2).
     def spt_bit(source, group)
       @up_sg[key(source, group)]&.spt_bit || false
     end
@@ -1269,8 +1307,6 @@ module PIM
     # olist is the Assert machine's data event, when CouldAssert holds.
     def data_assert(source, group, iif, now)
       spt = spt_bit(source, group)
-      return if (iif == rpf_interface(source) && spt) || (iif == rpf_interface_rp(group) && !spt)
-
       if spt && inherited_olist(source, group).include?(iif)
         return unless could_assert(source, group, iif)
 
@@ -1313,6 +1349,10 @@ module PIM
 
     def group_prefix(group)
       "#{group}/#{IPAddr.new(group).ipv4? ? 32 : 128}"
+    end
+
+    def check_spt_switch(value)
+      raise ArgumentError, "unknown spt_switch #{value.inspect}" unless SPT_SWITCH.include?(value)
     end
 
     def kat(source, group, now, period)
