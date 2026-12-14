@@ -38,6 +38,7 @@ module ToHashCatalog
     [PIM::Address::Source, { source: '10.9.9.9', wildcard: true, rpt: true }],
     [PIM::Address::Source, { source: '10.0.0.0/24', sparse: false, reserved: 2 }],
     [PIM::Option::Holdtime, { type: :holdtime, value: 105 }],
+    [PIM::Option::Holdtime, { type: :holdtime, value: 105, extra: "\xab\xcd".b }],
     [PIM::Option::LanPruneDelay, { type: :lan_prune_delay, t: true, propagation_delay: 500, override_interval: 2500 }],
     [PIM::Option::DrPriority, { type: :dr_priority, value: 1 }],
     [PIM::Option::GenerationId, { type: :genid, value: 0x7e1fecb0 }],
@@ -46,6 +47,7 @@ module ToHashCatalog
     [PIM::Option::Unknown, { type: 1, value: "\x00\x69".b, length: 9 }],
     [PIM::Hello, { type: :hello, options: [{ type: :holdtime, value: 105 }, { type: :dr_priority, value: 1 }] }],
     [PIM::Hello, { type: :hello, version: 3, reserved: 1, checksum: 0xdead, options: [] }],
+    [PIM::Hello, { type: :hello, options: [{ type: :holdtime, value: 105 }, { type: nil, value: "\xab\xcd".b }] }],
     [PIM::Register, { type: :register, null: true, packet: "E\x00\x00\x14".b }],
     [PIM::Register, { type: :register, border: true, reserved2: 7, packet: '' }],
     [PIM::RegisterStop, { type: :register_stop, group: '239.1.1.1/32', source: '10.9.9.9' }],
@@ -56,11 +58,14 @@ module ToHashCatalog
                        holdtime: 0xffff, groups: [{ group: 'ff3e::1/128', joins: ['2001:db8::9'], pruned_count: 1 }],
                        trailer: "\x00".b }],
     [PIM::JoinPrune::GroupSet, { group: '239.1.1.1/32', joins: ['10.9.9.9'] }],
+    [PIM::JoinPrune::GroupSet, { group: '239.1.1.1/32', extra: "\x00".b }],
     [PIM::Bootstrap, { type: :bootstrap, no_forward: true, fragment_tag: 0xb70, hash_mask_len: 30, bsr_priority: 10,
                        bsr: '10.99.0.11', ranges: [{ group: '239.2.0.0/16', rps: [{ address: '10.99.0.12', holdtime: 151,
                                                                                     priority: 192 }] }] }],
     [PIM::Bootstrap::Range, { group: '239.0.0.0/8', rp_count: 3, reserved: 1, rps: [] }],
     [PIM::Bootstrap::Rp, { address: '10.0.0.2', holdtime: 150, priority: 0, reserved: 1 }],
+    [PIM::Bootstrap::Rp, { address: '10.0.0.2', holdtime: 150, priority: 0, extra: "\x00".b }],
+    [PIM::Bootstrap::Range, { group: '239.0.0.0/8', rps: [], extra: "\x00\x01".b }],
     [PIM::Assert, { type: :assert, group: '239.1.1.1/32', source: '10.9.9.9', preference: 110, metric: 20 }],
     [PIM::Assert, { type: :assert, group: '239.1.1.1/32', source: '0.0.0.0', rpt: true,
                     preference: PIM::Assert::INFINITE_PREFERENCE, metric: PIM::Assert::INFINITE_METRIC }],
@@ -78,6 +83,22 @@ module ToHashCatalog
     return PIM::Message.new(input) if klass <= PIM::Message
 
     klass.new(input)
+  end
+
+  # The object put in a container, as ldp4r's catalog does: [the
+  # container, the offset of the object's octets in it], or nil for a
+  # message, which nothing contains here.
+  def self.contain(object)
+    case object
+    when PIM::Address::Unicast then [PIM::Option::AddressList.new(addresses: [object]), 4]
+    when PIM::Address::Group then [PIM::RegisterStop.new(group: object, source: '0.0.0.0'), 4]
+    when PIM::Address::Source
+      [PIM::JoinPrune::GroupSet.new(group: '239.1.1.1/32', joins: [object]), 12]
+    when PIM::Option then [PIM::Hello.new(options: [object]), 4]
+    when PIM::JoinPrune::GroupSet then [PIM::JoinPrune.new(upstream: '10.0.0.1', groups: [object]), 14]
+    when PIM::Bootstrap::Rp then [PIM::Bootstrap::Range.new(group: '239.0.0.0/8', rps: [object]), 12]
+    when PIM::Bootstrap::Range then [PIM::Bootstrap.new(bsr: '10.0.0.1', ranges: [object]), 14]
+    end
   end
 
   # Every class that encodes a part of a message.

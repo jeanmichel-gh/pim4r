@@ -102,4 +102,32 @@ class Option_Test < Test::Unit::TestCase
     assert_raise(ArgumentError) { Option.new(type: :nope) }
     assert_raise(ArgumentError) { Option.new(type: :holdtime, nope: 1) }
   end
+
+  # A value longer than 65535 octets: the length worked out from it
+  # cannot be sent, so encode raises, rather than send it mod 65536. A
+  # length given is sent as given.
+  def test_an_option_length_that_does_not_fit_raises
+    big = Option.new(type: 1234, value: 'x' * 65_536)
+    assert_raise(ArgumentError) { big.encode }
+    assert_equal '04d2ffff', Option.new(type: 1234, value: 'x' * 65_536, length: 0xffff).to_shex[0, 8]
+    assert_equal 65_539, Option.new(type: 1234, value: 'x' * 65_535).encode.bytesize
+  end
+
+
+  # Read alone, a known option keeps the octets past its value and
+  # writes them back. One whose length is not its type's is an Unknown
+  # through Option.new, and keeps its octets either way.
+  def test_a_known_option_read_alone_keeps_what_follows
+    octets = ['000100020069abcd'].pack('H*')
+    h = Option::Holdtime.new(octets)
+    assert_equal 105, h.value
+    assert_equal "\xab\xcd".b, h.extra
+    assert_equal octets, h.encode
+    assert_equal h, Option::Holdtime.new(h.to_hash)
+    assert_equal h, Option.new(octets)
+    lying = ['000100040069abcd'].pack('H*')
+    assert_equal lying, Option::Holdtime.new(lying).encode
+    assert_kind_of Option::Unknown, Option.new(lying)
+    assert_raise(ArgumentError) { Option::DrPriority.new(['0013000200'].pack('H*')) }
+  end
 end

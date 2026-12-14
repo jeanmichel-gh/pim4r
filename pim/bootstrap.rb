@@ -21,6 +21,7 @@
 #++
 
 require 'pim/message'
+require 'pim/option'
 
 module PIM
   # Bootstrap, type 4 (RFC 5059 4.1): the N (No-Forward) bit in the
@@ -67,14 +68,20 @@ module PIM
         case arg
         when nil then assign(fields)
         when Hash then assign(arg)
-        when String then copy(whole(Codec.binary(arg)))
-        when Rp then copy(Rp.new(arg.encode))
+        when String then parse(Codec.binary(arg))
+        when Rp then parse(arg.encode)
         else raise ArgumentError, "invalid argument, #{arg.inspect}"
         end
       end
 
+      # Octets past the RP, kept when it is read alone or built with
+      # extra:, and written back. A range hands each RP its 8 only.
+      def extra
+        @extra || String.new
+      end
+
       def encode
-        @address.encode << [@holdtime, @priority, @reserved].pack('nCC').b
+        @address.encode << [@holdtime, @priority, @reserved].pack('nCC').b << extra
       end
 
       def to_shex
@@ -85,6 +92,7 @@ module PIM
         a = @address.to_hash
         h = { address: a.keys == [:address] ? @address.address : a, holdtime: @holdtime, priority: @priority }
         h[:reserved] = @reserved unless @reserved.zero?
+        h[:extra] = extra unless extra.empty?
         h
       end
 
@@ -105,12 +113,15 @@ module PIM
 
       private
 
-      def whole(octets)
+      # An RP alone, from its octets: what follows it is kept as extra.
+      def parse(octets)
         r = Message::Reader.new(octets)
-        rp = Rp.read(r)
-        raise ArgumentError, 'octets left after the RP' unless r.remaining.zero?
+        copy(whole(r))
+        @extra = octets.byteslice(r.pos..) unless r.remaining.zero?
+      end
 
-        rp
+      def whole(reader)
+        Rp.read(reader)
       rescue Message::Short
         raise ArgumentError, 'too few octets for an RP'
       end
@@ -123,7 +134,7 @@ module PIM
       end
 
       def assign(h)
-        unknown = h.keys - %i[address holdtime priority reserved]
+        unknown = h.keys - %i[address holdtime priority reserved extra]
         raise ArgumentError, "unknown #{self.class.name} field #{unknown.join(', ')}" unless unknown.empty?
 
         a = h.fetch(:address) { raise ArgumentError, 'an RP needs address:' }
@@ -131,6 +142,7 @@ module PIM
         @holdtime = Codec.int('holdtime', h.fetch(:holdtime, 150), Codec::U16)
         @priority = Codec.int('priority', h.fetch(:priority, 192), Codec::U8)
         @reserved = Codec.int('reserved', h.fetch(:reserved, 0), Codec::U8)
+        @extra = h.key?(:extra) ? Codec.binary(h[:extra]) : nil
       end
     end
 
@@ -154,13 +166,8 @@ module PIM
         case arg
         when nil then assign(fields)
         when Hash then assign(arg)
-        when String
-          r = Message::Reader.new(Codec.binary(arg))
-          range = Range.read(r)
-          raise ArgumentError, 'octets left after the range' unless r.remaining.zero?
-
-          copy(range)
-        when Range then copy(Range.new(arg.encode))
+        when String then parse(Codec.binary(arg))
+        when Range then parse(arg.encode)
         else raise ArgumentError, "invalid argument, #{arg.inspect}"
         end
       rescue Message::Short
@@ -175,8 +182,17 @@ module PIM
         @frag_rp_count || @rps.size
       end
 
+      # Octets past the range, kept when it is read alone or built with
+      # extra:, and written back. A Bootstrap hands each range its own
+      # octets only.
+      def extra
+        @extra || String.new
+      end
+
       def encode
-        @group.encode << [rp_count, frag_rp_count, @reserved].pack('CCn').b << @rps.map(&:encode).join.b
+        count = @rp_count || Codec.counted('RP count', @rps.size, Codec::U8)
+        frag = @frag_rp_count || Codec.counted('Frag RP count', @rps.size, Codec::U8)
+        @group.encode << [count, frag, @reserved].pack('CCn').b << @rps.map(&:encode).join.b << extra
       end
 
       def to_shex
@@ -190,6 +206,7 @@ module PIM
         h[:frag_rp_count] = @frag_rp_count if @frag_rp_count && @frag_rp_count != @rps.size
         h[:reserved] = @reserved unless @reserved.zero?
         h[:rps] = @rps.map(&:to_hash)
+        h[:extra] = extra unless extra.empty?
         h
       end
 
@@ -210,6 +227,14 @@ module PIM
 
       private
 
+      # A group range alone, from its octets: what follows it is kept as
+      # extra.
+      def parse(octets)
+        r = Message::Reader.new(octets)
+        copy(Range.read(r))
+        @extra = octets.byteslice(r.pos..) unless r.remaining.zero?
+      end
+
       def read_rps(reader, frag)
         @rps = []
         frag.times { @rps << Rp.read(reader) }
@@ -224,7 +249,7 @@ module PIM
       end
 
       def assign(h)
-        unknown = h.keys - %i[group rp_count frag_rp_count reserved rps]
+        unknown = h.keys - %i[group rp_count frag_rp_count reserved rps extra]
         raise ArgumentError, "unknown #{self.class.name} field #{unknown.join(', ')}" unless unknown.empty?
 
         g = h.fetch(:group) { raise ArgumentError, 'a group range needs group:' }
@@ -233,6 +258,7 @@ module PIM
         @frag_rp_count = h[:frag_rp_count] && Codec.int('fragment RP count', h[:frag_rp_count], Codec::U8)
         @reserved = Codec.int('reserved', h.fetch(:reserved, 0), Codec::U16)
         @rps = Array(h.fetch(:rps, [])).map { _1.is_a?(Rp) ? _1 : Rp.new(_1) }
+        @extra = h.key?(:extra) ? Codec.binary(h[:extra]) : nil
       end
     end
 

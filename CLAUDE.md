@@ -158,6 +158,24 @@ docs/               building-objects.md, then daemon.md, sim.md,
 
 ## Conventions
 
+- **The codec follows bgp4r's and ospfv2's practices, in code and in
+  tests, as every protocol repository does** (the owner, 2026-12-14:
+  "all parsing encoding (aka codec) needs to follow bgp4r ospf4r etc
+  ... practices for code, tests ( unit, fonctional, interop ... )", and
+  "I want all protocols to follow the same guidelines and be
+  consistent"). That is routescope's
+  `docs/design/protocol-conventions.md`:
+  - every class is built four ways and has `encode`, `to_hash`, `to_s`
+    and `to_shex`, a private `parse`, and no `to_json`;
+  - `validation.rb` holds the receive rules and the receive policies;
+  - the tests come in the same tiers, named the same: `test/unit`,
+    `test/functional`, `test/interop` against FRR in network
+    namespaces, and `test/lab`;
+  - a wire check against FRR's `pimd` is in `test/interop` and
+    required in CI for each step that adds messages, from step 2 on.
+
+  `test/unit/to_hash_catalog_test.rb` holds every codec class to the
+  first point.
 - **Building and encoding are never validated, and that is a feature.**
   This library is for negative testing. It must put on the wire any
   version, type, checksum, address family, mask or option, so a real
@@ -172,6 +190,20 @@ docs/               building-objects.md, then daemon.md, sim.md,
 - **Keep what you cannot read, and write it back.** An unknown type,
   option or address family is kept with its octets. A length that lies
   is kept as it came. `encode` gives back what arrived, byte for byte.
+  - An object read alone, or copied, keeps every octet it is given,
+    past its own length too, as `extra`, and writes them back; `extra`
+    is in `to_hash` and builds back. A container hands each part only
+    its own octets. A Hello's last fragment of fewer than four octets
+    is an option of type `nil`, and builds back from its hash.
+  - A length or count the codec works out must fit its field, or
+    `encode` raises: an option's length, Num groups, the joined and
+    pruned counts, RP Count and Frag RP Cnt, Prefix Count. Cut to the
+    field's width it would be another value. One given explicitly is
+    sent as given.
+  - The catalog test compares octets every way in, and inside each
+    container: an address in an option, a message or a group set, an
+    option in a Hello, a group set in a Join/Prune, an RP in a range,
+    a range in a Bootstrap.
 - **The checksum** (`pim-sm.md`, "The checksum's contract"): `encode`
   is the one way to bytes and takes `src:` and `dst:`. A checksum given
   or parsed is written as it is. Over IPv4 a missing one is computed
@@ -192,6 +224,13 @@ docs/               building-objects.md, then daemon.md, sim.md,
   A test finds the classes in the code and fails on one without.
 - **Tests check round trips** against real captures where there is one.
   One test file per source file, with the same name and `_test.rb`.
+  Each test file passes alone, and CI runs each alone: a source file
+  requires every file whose class it uses.
+- **Where RFC 7761 or 5059 is silent, or a peer departs from it**,
+  follow what a peer was measured to send, and say so in a comment
+  where the code is. Each such case today: `Neighbors` leaves another
+  family's addresses out of a neighbor's Address List, since FRR
+  10.7.1's IPv4 Hello lists its IPv6 addresses.
 - **Every Validation rule has a test named for it.** A test fails on a
   rule without one.
 - **Runtime gems: none.** `json`, `socket`, `ipaddr` and `yaml` ship
@@ -287,6 +326,7 @@ repository:
 ```sh
 bundle exec ruby test/run_unit.rb
 bundle exec ruby --enable-frozen-string-literal test/run_unit.rb
+for f in $(find test/unit -name '*_test.rb'); do bundle exec ruby -I. "$f" > /dev/null || echo "$f"; done
 ```
 
 The interop tier, as root:
@@ -317,9 +357,13 @@ in a container instead. `PIM4R_FRR=native` or `image` picks one, and
 - Nothing is merged without the owner's explicit word.
 - Larger work starts with a design in routescope's `docs/design/`,
   approved by the owner before any code.
+- Update a topic branch by rebasing on `origin/develop-pim4r` and
+  pushing with `--force-with-lease`. Do not merge `develop-pim4r` into
+  it.
 - Cite the RFC section in a comment when you write wire format logic.
   Open the RFC and check the section against its text. Never cite from
-  memory. The RFCs are in routescope's `specs/rfc/`.
+  memory. The RFCs are in routescope's `specs/rfc/`, with their errata
+  in `specs/errata/`.
 - Measure rather than recall: what a router sends, what tcpdump prints,
   what the kernel answers.
 - Work out what the code was built to do before concluding it is

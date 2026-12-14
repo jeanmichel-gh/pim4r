@@ -81,4 +81,31 @@ class Bootstrap_Test < Test::Unit::TestCase
   def test_ipv6_family_from_the_bsr
     assert_true Bootstrap.new(bsr: '2001:db8::1').ipv6?
   end
+
+  def rps(n) = (1..n).map { { address: "10.0.#{_1 / 256}.#{_1 % 256}" } }
+
+  # RP Count and Frag RP Cnt are 8 bits. Given, they are sent as given.
+  def test_an_rp_count_that_does_not_fit_raises
+    assert_raise(ArgumentError) { Bootstrap::Range.new(group: '239.0.0.0/8', rps: rps(256)).encode }
+    assert_raise(ArgumentError) { Bootstrap::Range.new(group: '239.0.0.0/8', rp_count: 9, rps: rps(256)).encode }
+    r = Bootstrap::Range.new(group: '239.0.0.0/8', rp_count: 9, frag_rp_count: 8, rps: rps(256))
+    assert_equal [9, 8], r.encode.byteslice(8, 2).unpack('CC')
+    assert_equal [255, 255], Bootstrap::Range.new(group: '239.0.0.0/8', rps: rps(255)).encode.byteslice(8, 2).unpack('CC')
+  end
+
+
+  # Read alone, an RP and a group range keep the octets after them and
+  # write them back.
+  def test_an_rp_and_a_range_read_alone_keep_what_follows
+    rp = Bootstrap::Rp.new(address: '10.0.0.2')
+    r = Bootstrap::Rp.new(rp.encode + "\xee".b)
+    assert_equal rp.encode + "\xee".b, r.encode
+    assert_equal r, Bootstrap::Rp.new(r.to_hash)
+    range = Bootstrap::Range.new(group: '239.0.0.0/8', rps: [rp])
+    g = Bootstrap::Range.new(range.encode + "\xee\xff".b)
+    assert_equal "\xee\xff".b, g.extra
+    assert_equal range.encode + "\xee\xff".b, g.encode
+    assert_equal g, Bootstrap::Range.new(g.to_hash)
+    assert_equal '', g.rps.first.extra
+  end
 end

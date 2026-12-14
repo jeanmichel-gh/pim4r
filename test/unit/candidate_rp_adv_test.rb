@@ -48,4 +48,12 @@ class CandidateRpAdv_Test < Test::Unit::TestCase
     assert_equal [2, 1], [back.prefix_count, back.groups.size]
     assert_equal lie.encode, back.encode
   end
+
+  # Prefix Count is 8 bits. Given, it is sent as given.
+  def test_a_prefix_count_that_does_not_fit_raises
+    groups = (1..256).map { "239.1.#{_1 / 256}.#{_1 % 256}/32" }
+    assert_raise(ArgumentError) { CandidateRpAdv.new(rp: '10.0.0.1', groups: groups).encode }
+    assert_equal 7, CandidateRpAdv.new(rp: '10.0.0.1', prefix_count: 7, groups: groups).encode.getbyte(4)
+  end
+
 end

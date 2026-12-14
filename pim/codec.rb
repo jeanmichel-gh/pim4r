@@ -40,6 +40,17 @@ module PIM
       String.new(octets, encoding: Encoding::BINARY)
     end
 
+    # A length or a count the codec works out from the content, which
+    # must fit its field: one that does not would be sent as another
+    # value, cut to the field's width. A length or count given
+    # explicitly is sent as given.
+    def counted(name, value, max)
+      return value if value <= max
+
+      raise ArgumentError, "the #{name} worked out from the content, #{value}, does not fit its field " \
+                           "(at most #{max}); give it explicitly to send another"
+    end
+
     # An Integer that fits 0..max, else ArgumentError: the one thing a
     # constructor refuses, since a wider value cannot be sent at all.
     def int(name, value, max)
