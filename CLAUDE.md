@@ -132,6 +132,7 @@ pim/neighbors.rb    PIM::Neighbors: one interface's Hellos, neighbors, DR
                     and LAN Prune Delay (4.3), on a manual clock
 pim/tree/           PIM::Tree: the nine machines and the macros
 pim/rp_set.rb       PIM::RpSet: static RPs, the BSR's set, the hash (4.7)
+pim/ssm.rb          PIM::Ssm: the SSM range (4.8)
 pim/bsr.rb          PIM::Bsr (RFC 5059)
 pim/mroute.rb       PIM::Mroute: the kernel's VIF and MFC structures
 pim/fault.rb        PIM::Fault: the catalog of crafted messages
@@ -383,7 +384,7 @@ joins.
 | 0. The kernel's contracts, measured in namespaces, each script kept as a test | Not started |
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
-| 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | Not started |
+| 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines; 3c the upstream machines; 3d the Register machine and erratum 5342; 3e the Assert machines; 3f the SPT and section 3 |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | Not started |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
@@ -403,4 +404,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
 - 2026-12-14: step 1, the codec, opened as #1 into `develop-pim4r`;
   merged the same day, its push run green.
 - 2026-12-14: step 2, `Neighbors` and the Hello wire check, opened as
-  #3 into `develop-pim4r`.
+  #3 into `develop-pim4r`; merged the same day.
+- 2026-12-14: #4, the `to_hash` catalog built all four ways, from a
+  check of step 1 against bgp4r's practices; merged the same day.
+  `develop-pim4r`'s push run with both, the FRR interop job included,
+  was green.
+- 2026-12-14: step 3a, `RpSet` and `Ssm`, opened as #5.
