@@ -68,8 +68,8 @@ module PIM
         case arg
         when nil then assign(fields)
         when Hash then assign(arg)
-        when String then copy(whole(Codec.binary(arg)))
-        when Rp then copy(Rp.new(arg.encode))
+        when String then parse(Codec.binary(arg))
+        when Rp then parse(arg.encode)
         else raise ArgumentError, "invalid argument, #{arg.inspect}"
         end
       end
@@ -105,6 +105,11 @@ module PIM
       end
 
       private
+
+      # An RP alone, from its octets.
+      def parse(octets)
+        copy(whole(octets))
+      end
 
       def whole(octets)
         r = Message::Reader.new(octets)
@@ -155,13 +160,8 @@ module PIM
         case arg
         when nil then assign(fields)
         when Hash then assign(arg)
-        when String
-          r = Message::Reader.new(Codec.binary(arg))
-          range = Range.read(r)
-          raise ArgumentError, 'octets left after the range' unless r.remaining.zero?
-
-          copy(range)
-        when Range then copy(Range.new(arg.encode))
+        when String then parse(Codec.binary(arg))
+        when Range then parse(arg.encode)
         else raise ArgumentError, "invalid argument, #{arg.inspect}"
         end
       rescue Message::Short
@@ -212,6 +212,15 @@ module PIM
       end
 
       private
+
+      # A group range alone, from its octets: all of them, none left over.
+      def parse(octets)
+        r = Message::Reader.new(octets)
+        range = Range.read(r)
+        raise ArgumentError, 'octets left after the range' unless r.remaining.zero?
+
+        copy(range)
+      end
 
       def read_rps(reader, frag)
         @rps = []

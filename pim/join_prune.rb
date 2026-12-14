@@ -72,13 +72,8 @@ module PIM
         case arg
         when nil then assign(fields)
         when Hash then assign(arg)
-        when String
-          r = Message::Reader.new(Codec.binary(arg))
-          set = GroupSet.read(r)
-          raise ArgumentError, 'octets left after the group set' unless r.remaining.zero?
-
-          copy(set)
-        when GroupSet then copy(GroupSet.new(arg.encode))
+        when String then parse(Codec.binary(arg))
+        when GroupSet then parse(arg.encode)
         else raise ArgumentError, "invalid argument, #{arg.inspect}"
         end
       end
@@ -126,6 +121,15 @@ module PIM
       end
 
       private
+
+      # A group set alone, from its octets: all of them, none left over.
+      def parse(octets)
+        r = Message::Reader.new(octets)
+        set = GroupSet.read(r)
+        raise ArgumentError, 'octets left after the group set' unless r.remaining.zero?
+
+        copy(set)
+      end
 
       def entry(address)
         h = address.to_hash

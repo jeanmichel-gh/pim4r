@@ -80,6 +80,22 @@ module ToHashCatalog
     klass.new(input)
   end
 
+  # The object put in a container, as ldp4r's catalog does: [the
+  # container, the offset of the object's octets in it], or nil for a
+  # message, which nothing contains here.
+  def self.contain(object)
+    case object
+    when PIM::Address::Unicast then [PIM::Option::AddressList.new(addresses: [object]), 4]
+    when PIM::Address::Group then [PIM::RegisterStop.new(group: object, source: '0.0.0.0'), 4]
+    when PIM::Address::Source
+      [PIM::JoinPrune::GroupSet.new(group: '239.1.1.1/32', joins: [object]), 12]
+    when PIM::Option then [PIM::Hello.new(options: [object]), 4]
+    when PIM::JoinPrune::GroupSet then [PIM::JoinPrune.new(upstream: '10.0.0.1', groups: [object]), 14]
+    when PIM::Bootstrap::Rp then [PIM::Bootstrap::Range.new(group: '239.0.0.0/8', rps: [object]), 12]
+    when PIM::Bootstrap::Range then [PIM::Bootstrap.new(bsr: '10.0.0.1', ranges: [object]), 14]
+    end
+  end
+
   # Every class that encodes a part of a message.
   def self.codec_classes
     parts = [PIM::JoinPrune::GroupSet, PIM::Bootstrap::Range, PIM::Bootstrap::Rp]
