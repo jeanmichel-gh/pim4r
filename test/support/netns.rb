@@ -95,10 +95,11 @@ class Netns
     end
   end
 
-  # The router's agent, test/kernel/mroute_agent.rb, in namespace ns:
-  # yields a lambda that sends it a command and answers its reply.
-  def agent(ns)
-    ruby(ns, 'test/kernel/mroute_agent.rb') do |stdin, stdout|
+  # An agent in namespace ns, test/kernel/mroute_agent.rb unless file
+  # says another: yields a lambda that sends it a command and answers
+  # its reply.
+  def agent(ns, file = 'test/kernel/mroute_agent.rb')
+    ruby(ns, file) do |stdin, stdout|
       yield(lambda do |**c|
         stdin.puts(JSON.generate(c))
         JSON.parse(stdout.gets)

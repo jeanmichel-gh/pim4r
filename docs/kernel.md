@@ -113,3 +113,79 @@ What `pim4rd` does with it:
   receivers still get every packet from the RP tree.
 
 `pim4rd` starts with `MRT_ASSERT` and `MRT_PIM` on.
+
+## The routes PIM reads
+
+`test/kernel/mrib_test.rb`, with `PIM::Netlink` and `PIM::KernelMrib`;
+FRR's side from `test/fixtures/frr-routes/`.
+
+RFC 7761 reads unicast routing through `MRIB.next_hop`,
+`RPF_interface`, `MRIB.pref` and `MRIB.metric`. It leaves how they are
+made outside PIM. `MRIB.next_hop(S)` is "the next-hop PIM neighbor
+toward the host S" (section 4.5).
+
+What the kernel gives, measured on Linux 7.0 on 2026-12-15:
+
+- `RTM_GETROUTE` with `RTM_F_FIB_MATCH` answers the route forwarding
+  would use, as `ip route get fibmatch` does. It carries every next hop
+  in the kernel's order, its producer (`rtm_protocol`: 2 kernel, 4
+  static, 187 IS-IS, 188 OSPF) and its type. No route, or a blackhole,
+  answers none. A plain get answers only the one hop the kernel's hash
+  picks.
+- A route on a nexthop object, as FRR installs its routes, comes with its
+  hops expanded while `net.ipv4.nexthop_compat_mode` is 1, the default.
+  When it is 0 the route carries only `RTA_NH_ID`, and `RTM_GETNEXTHOP`
+  gives the hops; `PIM::Netlink` asks for them then.
+- A change to a route, a nexthop object or a link sends a message on its
+  netlink group. `Netlink::Monitor` reads them, and the MRIB asked again
+  follows the change.
+- **The kernel carries no producer's metric.** On three FRR 10.7.1
+  routers, the route to S was OSPF's, distance 110 and metric 17 in
+  FRR's table. In the kernel it was `proto ospf metric 20`: 20 is
+  zebra's priority, the same for every route. So the preference comes
+  from the producer, through a table by `rtm_protocol`, and the metric
+  from the producer's own API. Neither comes from the kernel.
+
+FRR's distances, read from its `show ip route json`
+(`test/fixtures/frr-routes/routes.json`), are `KernelMrib`'s
+defaults: connected 0, static 1, OSPF 110 and IS-IS 115. OSPF's routes
+come under two protocol ids: FRR's ospfd writes 188, and ospfv2's ospfd
+89 by default. isis4rd writes 187, as FRR's isisd does. Connected and
+static routes have metric 0. BGP is left out: netlink's protocol does
+not tell eBGP from iBGP. A producer outside the table, or a metric its
+API does not give, is unavailable (`nil`).
+
+### Equal-cost next hops
+
+**`pim4rd` takes the highest next-hop address that is a PIM neighbor,
+else the highest address**, as the design decides.
+- The rule is a PIM neighbor first because `MRIB.next_hop` is one: a
+  next hop with no PIM neighbor gives `NBR()` nothing, and no Join could
+  go upstream.
+- It is an address because the kernel's order is the installer's.
+  zebra listed F1's two next hops one way in FRR's table and the other
+  in the kernel's.
+- The choice is made on each lookup, so a neighbor that comes or goes
+  moves it.
+
+This choice is apart from the Assert election.
+- 4.6.3's highest-address tie-break compares the routers that send an
+  Assert on one LAN.
+- The choice here is among one router's own next hops.
+- RFC 7761 makes no rule for it.
+
+**FRR's pimd chose otherwise.** It took 10.0.12.2 over 10.0.13.3, then
+10.0.10.3 over 10.0.12.2 with the addresses swapped. That is the lower
+address both times, which is also the order FRR's table lists them in.
+Two runs do not tell which rule FRR follows. Each router's choice is
+its own: two routers that choose differently still build a working
+tree, and an Assert settles a LAN where both forward.
+
+### Still to come
+
+- The metric from `ospfd`'s and `isis4rd`'s APIs.
+- The check against the preference and metric FRR's pimd puts in its
+  own Assert, captured on the wire.
+- `Tree` taking an unavailable preference or metric as the design says:
+  no Assert, and a yield to a valid one. Today `Tree` reads `nil` as 0.
+  Until that is built, `pim4rd` must not feed `KernelMrib` to `Tree`.

@@ -143,8 +143,13 @@ pim/tree/           the machines Tree holds: downstream.rb, Figures 2
                     (4.5.4 to 4.5.7); register.rb, Figure 1 (4.4.1) and
                     the Keepalive Timer; assert.rb, Figures 8 and 9
                     (4.6.1, 4.6.2) and the assert metric (4.6.3)
-pim/mrib.rb         PIM::Mrib: the unicast routes RPF follows, static;
-                    step 4's netlink adapter answers the same lookup
+pim/mrib.rb         PIM::Mrib: the unicast routes RPF follows, static
+pim/netlink.rb      PIM::Netlink: the kernel's routes, nexthop objects
+                    and links read over rtnetlink; its Monitor hears
+                    their changes
+pim/kernel_mrib.rb  PIM::KernelMrib: the MRIB from the kernel's route,
+                    the producer's preference and metric, and the
+                    choice among equal-cost next hops
 pim/rp_set.rb       PIM::RpSet: static RPs, the BSR's set, the hash (4.7)
 pim/ssm.rb          PIM::Ssm: the SSM range (4.8)
 pim/bsr.rb          PIM::Bsr (RFC 5059)
@@ -166,14 +171,16 @@ test/interop/       the interop tier: against FRR's pimd, root. lab.rb
                     runs FRR natively or from its image; hello_peer.rb
                     is our side, Neighbors and Tree on a raw socket
 test/kernel/        step 0's measurements of the kernel, root, kept as
-                    tests; mroute_agent.rb, send.rb and receive.rb are
-                    their tools in each namespace
+                    tests; mroute_agent.rb, mrib_agent.rb, send.rb and
+                    receive.rb are their tools in each namespace
 test/support/       helpers for the tests; netns.rb, the kernel tier's
                     namespaces; net.rb, Net: routers, each a
                     Tree and its Neighbors, on LANs in memory, on a
                     manual clock, every message encoded and parsed
 test/fixtures/      captures of FRR's pimd and pim6d, and record-frr.sh,
-                    which records them
+                    which records them; frr-routes/, FRR's route table
+                    with OSPF, IS-IS, connected and static routes, and
+                    record.sh
 docs/               building-objects.md; kernel.md, step 0's
                     measurements; then daemon.md, sim.md, capture.md,
                     fault-matrix.md
@@ -315,7 +322,15 @@ From the design (`pim-sm.md`, "What exists" and "The daemon"):
     limit, not a bound: downstream packets can take every window. One
     naming `RPF_interface(S)` goes through `Update_SPTbit`, and the
     daemon's tests must show the RP tree delivering while the switch
-    waits.
+    waits;
+  - **the MRIB** (2026-12-15): the kernel gives the route, its next hops
+    and its producer, never the producer's metric (zebra writes
+    priority 20 for every route). Preference comes from a table by
+    `rtm_protocol`, FRR's distances by default; the metric from the
+    producer's API. Among equal-cost next hops, the highest address
+    that is a PIM neighbor. `Tree` reads an unavailable field as 0
+    today, so `pim4rd` must not feed it `KernelMrib` until `Tree` does
+    what the design says for one.
 - Three contracts with the kernel are measured in step 0 before the
   daemon is built: a Register at the RP, the first native packet in
   the switch to the SPT, and the MRIB's preference and metric. The SPT
@@ -385,6 +400,7 @@ The kernel tier, as root:
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/mroute_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/register_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/wrong_vif_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/mrib_test.rb
 ```
 
 On ospflab, run them under the VM's lock, as a gate:
@@ -480,11 +496,11 @@ joins.
 
 | Step | Status |
 | --- | --- |
-| 0. The kernel's contracts, measured in namespaces, each script kept as a test | In parts, with step 4's: the controller, the VIFs, `NOCACHE`, an MFC entry and `WHOLEPKT`, #12; a Register at the RP and the upcall for the SPT switch, #13; the MRIB next |
+| 0. The kernel's contracts, measured in namespaces, each script kept as a test | In parts, with step 4's: the controller, the VIFs, `NOCACHE`, an MFC entry and `WHOLEPKT`, #12; a Register at the RP and the upcall for the SPT switch, #13; what a netlink route carries, FRR's distances and its equal-cost choice, #14; the check against FRR's own Asserts next |
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
-| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13 |
+| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14 |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
@@ -545,3 +561,8 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   Linux makes none of 4.4.2's checks, so admitting a Register is the
   daemon's requirement; the wrong-VIF 3 s are a rate limit, not a
   bound on the switch.
+- 2026-12-15: 4b merged as 4891b66. 4c, the MRIB adapter from the
+  kernel: `PIM::Netlink` and `PIM::KernelMrib`, step 0's MRIB
+  measurement and FRR's route table as a fixture, opened as #14. The
+  producers' metrics, the check against FRR's Asserts and `Tree`'s
+  handling of an unavailable field come next.
