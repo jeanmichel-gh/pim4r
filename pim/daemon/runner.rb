@@ -103,13 +103,18 @@ module PIM
       def guard(job)
         yield
       rescue StandardError => e
-        what = job[0] == :packet ? "a packet on #{job[1]}" : job[0].to_s
+        what = case job[0]
+               when :packet then "a packet on #{job[1]}"
+               when :upcall then "a #{job[1]} upcall on #{job[2]}"
+               else job[0].to_s
+               end
         @log.call(:error, "#{what}: #{e.class}: #{e.message}")
       end
 
       def work(job)
         case job[0]
         when :packet then act(@core.receive(job[1], job[2]))
+        when :upcall then act(@core.upcall(*job[1..]))
         when :routes then @routes_changed = true
         when :call
           _, block, reply = job

@@ -62,9 +62,8 @@ module PIM
       VERSION = 1
 
       # routescope docs/design/pim-sm.md, "Its API": what step 4f
-      # answers. show.mfc comes with the kernel's forwarding (4g);
-      # show.bsr with step 5; config.* and clear.mroutes are not built
-      # yet.
+      # answers, with 4g's show.mfc, the kernel's forwarding; show.bsr
+      # with step 5; config.* and clear.mroutes are not built yet.
       METHODS = {
         'api.info' => ->(a, _p) { a.info },
         'show.neighbors' => ->(a, p) { a.on_core { |c| c.neighbors_view.select { p['interface'].nil? || _1[:interface] == p['interface'] } } },
@@ -72,6 +71,7 @@ module PIM
         'show.rp' => ->(a, _p) { a.on_core(&:rp_view) },
         'show.rpf' => ->(a, p) { a.on_core { |c| c.rpf_view(p['address']) } },
         'show.mroutes' => ->(a, p) { a.on_core { |c| c.mroutes_view(p['group']) } },
+        'show.mfc' => ->(a, p) { a.on_core { |c| c.mfc_view.select { p['group'].nil? || _1[:group] == p['group'] } } },
         'show.configuration' => ->(a, _p) { a.on_core(&:configuration) }
       }.freeze
       STREAM_METHODS = %w[events.subscribe events.unsubscribe].freeze

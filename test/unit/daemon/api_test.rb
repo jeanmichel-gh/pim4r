@@ -60,9 +60,10 @@ class DaemonApi_Test < Test::Unit::TestCase
   def test_api_info_for_routescopes_contract
     r = call('api.info')['result']
     assert_equal PIM::VERSION, r['version']
-    assert_equal %w[api.info events.subscribe events.unsubscribe show.configuration show.interfaces show.mroutes
-                    show.neighbors show.rp show.rpf], r['methods']
-    assert_equal %w[neighbor dr join_prune mroute register assert mrib_unavailable finding overflow], r['event_kinds']
+    assert_equal %w[api.info events.subscribe events.unsubscribe show.configuration show.interfaces show.mfc
+                    show.mroutes show.neighbors show.rp show.rpf], r['methods']
+    assert_equal %w[neighbor dr join_prune mroute register assert mrib_unavailable finding mfc spt rpf_missing overflow],
+                 r['event_kinds']
   end
 
   def test_the_shows
@@ -75,6 +76,14 @@ class DaemonApi_Test < Test::Unit::TestCase
     assert_equal [['star_g', '239.1.1.1']], call('show.mroutes')['result'].map { _1.values_at('kind', 'group') }
     assert_equal [], call('show.mroutes', 'group' => '239.9.9.9')['result']
     assert_equal '10.0.12.1', call('show.configuration')['result'].dig('interfaces', 'eth1', 'address')
+  end
+
+  # show.mfc, one group's entries or all of them.
+  def test_show_mfc_by_group
+    @core.upcall(:nocache, 'eth1', '10.255.0.5', '239.1.1.1')
+    assert_equal [%w[10.255.0.5 239.1.1.1]], call('show.mfc')['result'].map { _1.values_at('source', 'group') }
+    assert_equal 1, call('show.mfc', 'group' => '239.1.1.1')['result'].size
+    assert_equal [], call('show.mfc', 'group' => '239.9.9.9')['result']
   end
 
   def test_show_neighbors_of_one_interface

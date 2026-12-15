@@ -53,8 +53,8 @@ another address of the RP, not RP(G), is forwarded as well.
 So the tests show what Linux forwards through an (S,G) entry that comes
 in on the register VIF. They do not show that `Tree` can refuse a
 Register before Linux forwards it: Linux forwards it before `pim4rd`
-reads the copy. **This is a requirement on the daemon, not yet met.**
-Linux may forward a Register's inner packet only when 4.4.2 would:
+reads the copy. **This is a requirement on the daemon.** Linux may
+forward a Register's inner packet only when 4.4.2 would:
 
 - its outer destination is one of this router's addresses;
 - this router is the RP for G (`I_am_RP(G)`) and the outer destination
@@ -62,12 +62,11 @@ Linux may forward a Register's inner packet only when 4.4.2 would:
 - `!SPTbit(S,G)` and it is not a Null-Register;
 - it goes out on `inherited_olist(S,G,rpt)`.
 
-The daemon's design must say how an entry on the register VIF keeps to
-this. An entry that admits every Register for (S,G) does not. And
-the daemon's tests must show that a Register failing one of the first
-two checks is not forwarded. Until then, `pim4rd` forwards nothing from
-the tunnel. A `WRONGVIF` or `NOCACHE` naming the register VIF is not a
-data event for `Tree`: the Register itself is.
+An entry that admits every Register for (S,G) does not keep to this.
+So `pim4rd` gives the kernel no entry that forwards from the register
+VIF, and forwards a Register's packet itself, after `Tree`'s checks
+("What pim4rd forwards", below). A `WRONGVIF` or `NOCACHE` naming the
+register VIF is not a data event for `Tree`: the Register itself is.
 
 ## A packet on the wrong VIF
 
@@ -108,11 +107,119 @@ What `pim4rd` does with it:
   counter.
 - While the switch is pending, the RP tree must go on delivering. 4.2.2
   forwards on (*,G) state until the SPT bit is set, and no
-  Prune(S,G,rpt) goes upstream before it. **The daemon's tests must
-  show it:** with the switch held back by downstream packets, the
+  Prune(S,G,rpt) goes upstream before it. `test/kernel/forwarding_test.rb`
+  shows it: with the switch held back by downstream packets, the
   receivers still get every packet from the RP tree.
 
-`pim4rd` starts with `MRT_ASSERT` and `MRT_PIM` on.
+`pim4rd` starts with `MRT_ASSERT` on and `MRT_PIM` set to
+`IGMPMSG_WRVIFWHOLE`.
+
+## What pim4rd forwards
+
+`test/kernel/deliver_test.rb` measures what the kernel does with the
+packets `pim4rd` handles itself; `test/kernel/forwarding_test.rb` runs
+three `pim4rd`s through it. Measured on Linux 7.0 on 2026-12-15.
+
+- A `WHOLEPKT` carries the packet with the TTL it came in with: the
+  kernel reports it before it would take one off. So does a
+  `WRVIFWHOLE`, which names the VIF the packet came in on. `pim4rd`
+  takes one off, and drops a packet whose TTL is 1 or less, as the
+  kernel's VIF threshold of 1 does.
+- A packet `pim4rd` sends out of an interface itself, on a raw socket
+  bound to it (`PIM::Daemon::Deliver`), reaches a receiver there once.
+  The kernel's forwarding does not see it: no upcall, with an entry for
+  it or without.
+
+So `pim4rd` (`PIM::Daemon::Core` and `PIM::Daemon::Kernel`) does this:
+
+- **A VIF per interface** of its file, in the file's order (the VIF
+  number in `show.interfaces`), and the register VIF after them.
+- **An entry per (S,G) the kernel asks about.** A `NOCACHE` or a
+  wrong-VIF upcall makes one, as `Tree#forwarding` says: on the source
+  tree, `RPF_interface(S)` and `inherited_olist(S,G)`; before it,
+  `RPF_interface(RP(G))` and `inherited_olist(S,G,rpt)`. It is
+  `receive_data`'s choice made ahead of a packet, and it is set again
+  after every change in `Tree`: a Join or Prune, an assert, a route.
+  With no route, the entry is removed, with an `rpf_missing` event.
+- **No entry forwards from the register VIF.** At the RP before the SPT
+  bit, the entry comes in on the register VIF and goes nowhere. The
+  kernel's own decapsulated packets match it and are dropped, so they
+  take no `WRONGVIF` window from a native packet.
+- **A Register's packet goes out from `pim4rd`.** A Register reaches
+  `Tree` from the protocol 103 socket and is checked there (4.4.2). When
+  `Tree` answers a `Decapsulate`, `pim4rd` sends the inner packet out of
+  each interface of its olist, its TTL one less. A Register to another of
+  the RP's addresses is answered with a Register-Stop and forwards
+  nothing; a Null-Register forwards nothing. The kernel alone would have
+  forwarded the first (`test/kernel/register_test.rb`).
+- **A `WHOLEPKT` is registered.** The DR's entry goes into the register
+  VIF; each packet comes up whole, and `pim4rd` sends it to RP(G) in a
+  Register, its TTL one less (4.4.1).
+- **The packet that moves an entry is not lost.** A packet on a wrong VIF
+  comes up whole. `Tree` takes it as a packet on that interface: it is
+  `Update_SPTbit`'s event on `RPF_interface(S)`, an assert's on an
+  olist interface. When `Tree` answers a `Forward` for it, the first
+  packet on the source tree, `pim4rd` sends it itself, since the kernel
+  dropped it. The entry moves after it.
+- **The counters.** Every 10 s (`Core::COUNT_PERIOD`), an entry whose
+  packets on its incoming VIF went up is a packet for `Tree` on that
+  VIF: the Keepalive Timer runs on what the kernel forwarded, and so
+  does `CheckSwitchToSpt`. Packets on a wrong VIF are not counted. So
+  a packet the kernel forwarded with no upcall reaches `Tree` at most 10
+  s later: an entry made by another packet, as a downstream flood's in
+  the test, delays the switch by up to that. An entry with no packet
+  for Keepalive_Period is removed, and the next packet asks again.
+- **`show.mfc`** lists each entry `pim4rd` set beside the kernel's own,
+  from `/proc/net/ip_mr_cache`, with its counters and whether the two
+  agree.
+
+### Across the switches
+
+`test/kernel/forwarding_test.rb`, three `pim4rd`s:
+
+    src --sa/da-- D --dr/rd-- R --rl/lr-- L --lb/ba-- rcv
+                  D ---------dl/ld------- L
+
+R is the RP. The RP tree's link into L, rl, is 125 ms slower (netem),
+so a packet's copy on the RP tree reaches L after its copy on the
+source tree, and after L moved its entry: L took 26 to 60 ms from the
+native packet to its own copy out of lb, on ospflab. The source sends
+every 0.25 s, so the copy on the RP tree of the packet before reaches L
+before the move.
+
+**Around a switch, the order of the copies decides.** A copy on the RP
+tree that reaches a router after it moved its entry is dropped, and the
+copy that came up whole is forwarded: a packet whose native copy came
+after the move is doubled; one whose RP tree copy came after it and
+whose native copy came before is lost. RFC 7761 leaves both possible.
+With 50 ms, the flood test failed four runs of six; the two read had
+doubled a packet at the switch, L having moved its entry more than 50
+ms after the native packet.
+
+- **The three phases.** 60 packets, one every 0.25 s: D registers, R
+  forwards the Registers' packets down the RP tree, then joins S, sets
+  its SPT bit and stops D's Registers; L moves to the source tree. The
+  receiver gets each packet once, across both moves. Three runs in a
+  row did.
+- **4.4.2.** Registers sent by hand to R's address on rd, which is R's
+  but not RP(G), and Null-Registers, reach nobody; Registers to RP(G)
+  reach the receiver once each.
+- **The switch held back.** A host on L's receivers' LAN sends S's
+  packets, 20,000 a second for 15 s. A window goes to the native packet
+  only when it comes first after the window opens: one chance in 5,000
+  at one native packet every 0.25 s. Flooding as fast as it could,
+  350,000 a second, left the routers too little CPU: L moved its entry
+  late and doubled a packet.
+  L joins S and D sends on dl, but no native packet comes up, and L's
+  SPT bit stays clear. The receiver still gets each of 80 packets once,
+  from the RP tree; after the flood, L switches.
+
+**The source's checksum.** The source's veth computes its UDP checksums
+(`ethtool -K sa tx off`). With the offload on, a packet leaves a veth
+with its checksum still to be filled in. The kernel forwards it whole,
+but a copy that comes up in an upcall and goes out of `pim4rd` as octets
+reaches the receiver with a wrong checksum, and the receiver drops it. A
+packet off a real wire has its checksum.
 
 ## The routes PIM reads
 

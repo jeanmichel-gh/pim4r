@@ -3,15 +3,16 @@
 `pim4rd` is pim4r's PIM-SM router (routescope `docs/design/pim-sm.md`,
 "The daemon, pim4rd"). `pim4r-cli` reads it over its API.
 
-Step 4f built the protocol side, which this document describes:
-- PIM's messages on each interface;
+It has:
+- PIM's messages on each interface (step 4f);
 - its neighbors and DR;
 - the trees, with Joins, Prunes, Registers and Asserts;
-- the MRIB from the kernel's routes.
+- the MRIB from the kernel's routes;
+- the kernel's multicast forwarding (step 4g): a VIF per interface, an
+  entry per (S,G), the upcalls, and the Registers it forwards itself
+  after 4.4.2's checks.
 
-Later parts of step 4 add the rest:
-- 4g, the kernel's multicast forwarding: the VIFs, the MFC, the upcalls, and the checks on an incoming Register at the RP. Until then pim4rd forwards no data.
-- 4h, `pim4r capture`.
+Step 4h adds `pim4r capture`.
 
 ## Running it
 
@@ -92,6 +93,24 @@ and neither does a message of a type that no machine reads, such as
 PIM-DM's Graft. The Hello that must come before a router's first
 Join/Prune or Assert on an interface (4.3.1) goes out before it.
 
+## The kernel's forwarding
+
+pim4rd holds the kernel's multicast routing table, its controller,
+with `MRT_ASSERT` on and a packet on a wrong VIF sent up whole. One
+program in a network namespace may hold it: pim4rd exits when another,
+FRR's pimd for one, holds it first.
+
+`docs/kernel.md`, "What pim4rd forwards", says the rest:
+- a VIF per interface, in the file's order, and the register VIF;
+- an entry per (S,G) the kernel asks about, as `Tree` says, set again
+  after every change;
+- the Registers it sends for the DR, and the Registers' packets it
+  sends itself at the RP, never through the kernel's register VIF;
+- the first packet on the source tree, sent on by pim4rd since the
+  kernel dropped it;
+- the counters, read every 10 s, which keep `Tree`'s Keepalive Timers
+  running.
+
 ## The MRIB
 
 The MRIB is `PIM::KernelMrib` (`docs/kernel.md`):
@@ -120,18 +139,21 @@ Unix socket. bgp4rd, isisd and ldp4rd answer in the same form.
 | --- | --- |
 | `api.info` | the version, the methods and the event kinds, for routescope's contract |
 | `show.neighbors` | each neighbor, by interface: its GenID, DR priority, holdtime, LAN Prune Delay and secondary addresses; `interface=` for one interface |
-| `show.interfaces` | each PIM interface: its address, DR, GenID and Hello timer |
+| `show.interfaces` | each PIM interface: its address, DR, GenID, Hello timer and VIF number |
 | `show.rp` | the static RP mappings, and whether this router is the RP |
 | `show.rpf` | for each source and RP in use, or `address=`: the route, the RPF interface and neighbor, the preference and the metric; `unavailable` says why one is missing |
 | `show.mroutes` | each (\*,G), (S,G) and (S,G,rpt): upstream state and timers, downstream interfaces, Asserts, the Register state, the olist; `group=` for one group |
+| `show.mfc` | each kernel entry pim4rd set, `asked`, beside the kernel's own, `kernel`, with its counters; `same` when they agree; an entry of the kernel's alone has `asked` null, an unresolved one `iif` null; `group=` for one group |
 | `show.configuration` | the file as pim4rd read it, defaults included |
 | `events.subscribe` | a stream of events: `kinds=`, `since=` |
 
-Times are seconds from now. Later parts of step 4 add `show.mfc` (4g),
-`show.bsr` (step 5), `config.*` and `clear.mroutes`.
+Times are seconds from now. Later steps add `show.bsr` (step 5),
+`config.*` and `clear.mroutes`.
 
 The event kinds are `neighbor`, `dr`, `join_prune`, `mroute`,
-`register`, `assert`, `mrib_unavailable`, `finding` and `overflow`.
+`register`, `assert`, `mrib_unavailable`, `finding`, `mfc` (an entry
+set or removed), `spt` (an (S,G) on the source tree), `rpf_missing`
+(an entry removed, no route) and `overflow`.
 Each event has bgp4rd's shape: `seq`, `time`, `level`, `kind`, `peer`,
 `message` and `data`. pim4rd logs each one too.
 

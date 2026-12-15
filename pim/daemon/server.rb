@@ -28,6 +28,7 @@ require 'pim/runtime/clock'
 require 'pim/daemon/config'
 require 'pim/daemon/core'
 require 'pim/daemon/io'
+require 'pim/daemon/kernel'
 require 'pim/daemon/runner'
 require 'pim/daemon/api'
 
@@ -40,15 +41,24 @@ module PIM
     #    which the kernel scopes to the network namespace. Refused when
     #    held, by another pim4rd;
     # 3. the API socket;
-    # 4. the core, its MRIB the kernel's routes; the route monitor, then
+    # 4. the kernel's multicast forwarding: its controller, a VIF per
+    #    interface and the register VIF (Kernel). Refused when another
+    #    program holds the controller;
+    # 5. the core, its MRIB the kernel's routes; the route monitor, then
     #    the sockets and the first Hellos.
     #
     # On INT or TERM it sends a Hello with Holdtime 0 on each interface,
     # so its neighbors forget it at once (4.3.1), and exits.
     #
-    # Step 4f: PIM's messages, its neighbors and its trees. The kernel's
-    # multicast forwarding (the VIFs, the MFC and the upcalls) is 4g.
+    # Both the sockets and the kernel act on what Core answers.
     class Server
+      Both = Struct.new(:io, :kernel) do
+        def act(actions)
+          io.act(actions)
+          kernel.act(actions)
+        end
+      end
+
       USAGE = <<~TEXT
         Usage: pim4rd -f FILE [-s NAME] [--log FILE] [-d] [-v] [-h]
 
@@ -94,16 +104,24 @@ module PIM
           @err.puts "pim4rd: #{e.message}"
           return 1
         end
-        core = Core.new(config: config, clock: Runtime::MonotonicClock.new)
-        logs = log_events(core.events, logger)
         runner = nil
-        io = Io.new(interfaces: config.interfaces.transform_values(&:address),
-                    push: ->(item) { runner.push(item) }, logger: logger)
-        runner = Runner.new(core: core, io: io, logger: logger)
+        push = ->(item) { runner.push(item) }
+        kernel = Kernel.new(interfaces: config.interfaces.keys, push: push, logger: logger)
+        begin
+          kernel.start
+        rescue Errno::EADDRINUSE
+          @err.puts 'pim4rd: another program holds the kernel\'s multicast routing table here (MRT_INIT); this one exits'
+          return 1
+        end
+        core = Core.new(config: config, clock: Runtime::MonotonicClock.new, kernel: kernel)
+        logs = log_events(core.events, logger)
+        io = Io.new(interfaces: config.interfaces.transform_values(&:address), push: push, logger: logger)
+        both = Both.new(io, kernel)
+        runner = Runner.new(core: core, io: both, logger: logger)
         api.runner = runner
         routes = Netlink::Monitor.new
         io.start
-        io.act(core.start)
+        both.act(core.start)
         runner.start
         monitor = watch_routes(runner, routes, logger)
         logger.call(:info, "pim4rd #{PIM::VERSION} on #{config.interfaces.keys.join(', ')} answers on #{api.shown_path}")
@@ -119,6 +137,7 @@ module PIM
         runner&.stop
         api&.stop
         io&.close
+        kernel&.close
         flush_logs(logs)
         lock&.close
       end

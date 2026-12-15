@@ -312,4 +312,56 @@ class TreeForward_Test < Test::Unit::TestCase
     assert_equal [], acts.grep(Tree::Decapsulate)
     assert_equal [RegisterStop], acts.grep(Tree::Unicast).map { _1.message.class }
   end
+  # ---- The kernel's entry, ahead of a packet (Tree#forwarding).
+
+  # Before the SPT bit, the entry expects the RP tree, as the packet
+  # from U is forwarded; after it, the source tree.
+  def test_the_entry_follows_the_spt_bit
+    receivers
+    assert_equal ['eth0', ['eth1']], @tree.forwarding(S, G)
+    data(10, interface: 'eth0')
+    assert_equal ['eth0', ['eth1']], @tree.forwarding(S, G)
+    data(11, interface: 'eth2')
+    assert_equal ['eth2', ['eth1']], @tree.forwarding(S, G)
+  end
+
+  # Each Forward receive_data answers is the entry's: the kernel then
+  # forwards the next packet as Tree would.
+  def test_every_forward_is_the_entry
+    receivers
+    hear('eth3', '10.0.3.2')
+    [[10, 'eth1'], [11, 'eth0'], [12, 'eth3'], [13, 'eth2'], [14, 'eth0'], [15, 'eth2']].each do |t, i|
+      data(t, interface: i).grep(Tree::Forward).each do |f|
+        assert_equal [f.iif, f.olist], @tree.forwarding(S, G), "at #{t} on #{i}"
+      end
+    end
+  end
+
+  # A registering DR's entry goes into the register tunnel.
+  def test_a_registering_drs_entry_holds_the_tunnel
+    data(10, interface: 'eth3', s: S3)
+    assert_equal ['eth3', [Tree::REGISTER_VIF]], @tree.forwarding(S3, G)
+  end
+
+  # At the RP, before the native packet, the entry is the tunnel's with
+  # nowhere to go, a Register's packet forwarded as Decapsulate says.
+  def test_at_the_rp_the_entry_is_the_tunnels_until_the_bit
+    setup(addresses: [RP])
+    receivers
+    assert_equal [Tree::REGISTER_VIF, []], @tree.forwarding(S, G)
+    packet = [0x45, 0, 32, 0, 0, 63, 17, 0].pack('CCnnnCCn').b << IPAddr.new(S).hton << IPAddr.new(G).hton
+    packet[10, 2] = [Codec.checksum(packet)].pack('n')
+    packet << [5000, 5000, 12, 0].pack('nnnn') << 'data'
+    acts = @tree.receive_register(Register.new(packet: packet), src: W, dst: RP, now: 10)
+    assert_equal ["decapsulate (#{S},#{G}) on [eth1]"], acts.grep(Tree::Decapsulate).map(&:to_s)
+    assert_equal [Tree::REGISTER_VIF, []], @tree.forwarding(S, G)
+    data(11, interface: 'eth2')
+    assert_equal ['eth2', ['eth1']], @tree.forwarding(S, G)
+  end
+
+  # No route toward the RP, and no SPT bit: no entry.
+  def test_no_route_no_entry
+    tree = Tree.new(rp_set: RpSet.new, mrib: @mrib, random: Half.new)
+    assert_nil tree.forwarding(S, G)
+  end
 end

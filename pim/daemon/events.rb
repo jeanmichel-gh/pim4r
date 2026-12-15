@@ -63,9 +63,14 @@ module PIM
       # - assert: an Assert machine changed state, an Assert sent;
       # - mrib_unavailable: an Assert withheld, yielded or a duplicate
       #   counted, for a route with no preference or metric;
-      # - finding: what PIM::Validation found in a message received.
+      # - finding: what PIM::Validation found in a message received;
+      # - mfc: a kernel entry set or removed;
+      # - spt: an (S,G) moved to the source tree, its SPT bit set;
+      # - rpf_missing: an entry removed, since no route leads to S or
+      #   RP(G).
       # pim4r-sim will pass its own; overflow is always among them.
-      KINDS = %i[neighbor dr join_prune mroute register assert mrib_unavailable finding overflow].freeze
+      KINDS = %i[neighbor dr join_prune mroute register assert mrib_unavailable finding mfc spt rpf_missing
+                 overflow].freeze
       BACKLOG = 2000
       MAX_QUEUE = 10_000
 

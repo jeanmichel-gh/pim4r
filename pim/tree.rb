@@ -406,6 +406,30 @@ module PIM
       forward + tick(now)
     end
 
+    # What the kernel's forwarding entry for (source, group) holds now,
+    # with no packet: [iif, olist], or nil for no entry. It is
+    # receive_data's choice made ahead of a packet (4.2): on the SPT,
+    # RPF_interface(S) and inherited_olist(S,G); before it,
+    # RPF_interface(RP(G)) and inherited_olist(S,G,rpt); olist without
+    # iif. At the RP before the SPT bit, where RPF_interface(RP(G)) is
+    # none, the register tunnel with an empty olist: the kernel's own
+    # decapsulated packets come in there and go nowhere, since the RP
+    # forwards a Register's packet itself (4.4.2, docs/kernel.md), and a
+    # native packet still arrives on a wrong VIF. nil when the interface
+    # is none otherwise: no route (the design's "No route").
+    def forwarding(source, group)
+      s, g = key(source, group)
+      iif, olist = if spt_bit(s, g)
+                     [rpf_interface(s), inherited_olist(s, g)]
+                   else
+                     [rpf_interface_rp(g), inherited_olist_rpt(s, g)]
+                   end
+      return [iif, olist - [iif]] if iif
+      return [REGISTER_VIF, []] if !spt_bit(s, g) && i_am_rp(g)
+
+      nil
+    end
+
     # The Register that carries packet, an IP packet from S to G, while
     # the register tunnel is in the (S,G) olist (4.4.1): to RP(G), from
     # this DR's address on RPF_interface(S). nil otherwise. The caller
