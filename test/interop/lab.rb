@@ -165,6 +165,42 @@ class Lab
     lines
   end
 
+  # pim4rd, exe/pim4rd, in our namespace with file, a Hash written as
+  # its YAML. Its API socket is a file in the lab's folder, so a Client
+  # in this namespace reaches it; answers that path once pim4rd answers
+  # there. stop_daemon sends TERM and waits for it.
+  def daemon(file)
+    yml = File.join(@dir, 'pim4rd.yml')
+    sock = File.join(@dir, 'pim4rd.sock')
+    File.write(yml, JSON.generate(file))
+    @daemon_log = File.join(@dir, 'pim4rd.log')
+    @daemon = Process.spawn('ip', 'netns', 'exec', @ours_ns, RbConfig.ruby, '-I', ROOT, "#{ROOT}/exe/pim4rd",
+                            '-f', yml, '-s', sock, '--debug', %i[out err] => @daemon_log)
+    up = wait_for(10) do
+      raise "pim4rd exited: #{daemon_log}" if Process.waitpid(@daemon, Process::WNOHANG)
+
+      File.socket?(sock)
+    end
+    raise "pim4rd did not answer on #{sock}: #{daemon_log}" unless up
+
+    sock
+  end
+
+  def daemon_log = File.exist?(@daemon_log.to_s) ? File.read(@daemon_log) : ''
+
+  # TERM, and pim4rd's exit status.
+  def stop_daemon
+    return unless @daemon
+
+    Process.kill('TERM', @daemon)
+    _, status = Process.wait2(@daemon)
+    @daemon = nil
+    status.exitstatus
+  end
+
+  # A command in our namespace.
+  def ours_sh(cmd) = sh("ip netns exec #{@ours_ns} #{cmd}")
+
   # A show command of FRR's, as JSON.
   def frr_json(cmd)
     out = vtysh(cmd)
@@ -255,6 +291,11 @@ class Lab
   end
 
   def cleanup
+    if @daemon
+      Process.kill('KILL', @daemon)
+      Process.wait(@daemon)
+      @daemon = nil
+    end
     if @mode == :native
       %w[pimd zebra].each do |d|
         pid = File.read("#{@run}/#{d}.pid").to_i
