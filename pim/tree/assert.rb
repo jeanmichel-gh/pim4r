@@ -34,7 +34,16 @@ module PIM
 
       def infinite? = preference == Codec::U31 && metric == Codec::U32
 
+      # This router's metric when its MRIB route has no preference or no
+      # metric (routescope docs/design/pim-sm.md, "An unavailable
+      # field"): it is never sent, it is better than no metric, and
+      # every other metric is better than it.
+      def unavailable? = preference.nil? || metric.nil?
+
       def better_than?(other)
+        return false if unavailable?
+        return true if other.unavailable?
+
         mine = [rpt ? 1 : 0, preference, metric]
         theirs = [other.rpt ? 1 : 0, other.preference, other.metric]
         return (mine <=> theirs).negative? unless mine == theirs
@@ -42,7 +51,7 @@ module PIM
         IPAddr.new(address).to_i > IPAddr.new(other.address).to_i
       end
 
-      def to_s = "{#{rpt ? 1 : 0},#{preference},#{metric},#{address}}"
+      def to_s = "{#{rpt ? 1 : 0},#{preference || '?'},#{metric || '?'},#{address}}"
     end
 
     # One interface's (S,G) or (*,G) Assert machine: Figure 8 (4.6.1) or
@@ -54,6 +63,13 @@ module PIM
     #
     # The Assert Timer runs Assert_Time on a loser and Assert_Time -
     # Assert_Override_Interval on the winner, so the winner resends first.
+    #
+    # A machine whose own metric is unavailable yields instead
+    # (routescope docs/design/pim-sm.md, "An unavailable field"): it
+    # takes a valid Assert that is not an AssertCancel as the winner's,
+    # where 4.6.1 would answer it, and a new Assert from that winner,
+    # with the RPT bit or without, restarts Assert_Time. Tree withholds
+    # what such a machine would send (#withhold).
     class AssertMachine
       NO_INFO = :no_info
       WINNER = :winner
@@ -93,7 +109,7 @@ module PIM
         when LOSER
           from_winner = metric.address == @winner
           if metric.better_than?(@winner_metric) then a2(now, metric)
-          elsif from_winner && acceptable && (@kind == :star_g || !metric.rpt) then a2(now, metric)
+          elsif from_winner && acceptable && (@kind == :star_g || !metric.rpt || me.unavailable?) then a2(now, metric)
           elsif from_winner && (inferior || metric.infinite?) then a5
           else []
           end
@@ -123,10 +139,15 @@ module PIM
       # changed or its Neighbor Liveness Timer expired.
       def lose_loser(_now) = @state == LOSER ? a5 : []
 
+      # What this machine would send is withheld, its metric unavailable:
+      # Winner is left as A5 leaves Loser, with no AssertCancel.
+      def withhold = @state == WINNER ? forget : []
+
       private
 
       def receive_no_info(now, metric, acceptable, inferior, could, tracking, me)
         if @kind == :sg
+          return yield_to(now, metric) if metric.rpt && could && me.unavailable?
           return a1(now, me) if (inferior && !metric.rpt) || (metric.rpt && could)
           return a2(now, metric) + [:set_spt_bit] if acceptable && !metric.rpt && tracking
         else
@@ -135,6 +156,10 @@ module PIM
         end
         []
       end
+
+      # The yield: an AssertCancel changes nothing; any other Assert is
+      # the winner's, as A2 stores it.
+      def yield_to(now, metric) = metric.infinite? ? [] : a2(now, metric)
 
       # A1: send Assert, AT = Assert_Time - Assert_Override_Interval,
       # store self as the winner, with my metric.

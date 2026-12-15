@@ -142,7 +142,8 @@ pim/tree/           the machines Tree holds: downstream.rb, Figures 2
                     to 4 (4.5.1 to 4.5.3); upstream.rb, Figures 5 to 7
                     (4.5.4 to 4.5.7); register.rb, Figure 1 (4.4.1) and
                     the Keepalive Timer; assert.rb, Figures 8 and 9
-                    (4.6.1, 4.6.2) and the assert metric (4.6.3)
+                    (4.6.1, 4.6.2), the assert metric (4.6.3) and the
+                    yield of a router whose metric is unavailable
 pim/mrib.rb         PIM::Mrib: the unicast routes RPF follows, static
 pim/netlink.rb      PIM::Netlink: the kernel's routes, nexthop objects
                     and links read over rtnetlink; its Monitor hears
@@ -333,9 +334,11 @@ From the design (`pim-sm.md`, "What exists" and "The daemon"):
     producer's API, `Producers`: ospfd's cost, or an ext2 route's
     type-2 cost; isisd's metric at Level 1, else Level 2. These match
     FRR's assert metrics for the same routes. Among equal-cost next
-    hops, the highest address that is a PIM neighbor. `Tree` reads an unavailable field as 0
-    today, so `pim4rd` must not feed it `KernelMrib` until `Tree` does
-    what the design says for one.
+    hops, the highest address that is a PIM neighbor. With an
+    unavailable preference or metric, `Tree` sends no Assert and no
+    AssertCancel for that entry. It yields to a valid Assert on that
+    interface alone, and answers a `MribUnavailable` for each case
+    (`docs/kernel.md`).
 - Three contracts with the kernel are measured in step 0 before the
   daemon is built: a Register at the RP, the first native packet in
   the switch to the SPT, and the MRIB's preference and metric. The SPT
@@ -505,7 +508,7 @@ joins.
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
-| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15 |
+| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16 |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
@@ -576,3 +579,7 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   from ospfd's and isis4rd's APIs, held to FRR's assert metrics in a
   recorded lab, opened as #15. FRR sent no Assert on the wire there; the
   mixed-vendor assert test checks it.
+- 2026-12-15: 4d merged as 752dc2b. 4e: `Tree` takes an unavailable
+  preference or metric as the design says. It sends no Assert or
+  AssertCancel, yields to a valid Assert on that interface alone, and
+  answers a `MribUnavailable`; opened as #16.
