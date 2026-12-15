@@ -117,7 +117,7 @@ module PIM
         logs = log_events(core.events, logger)
         io = Io.new(interfaces: config.interfaces.transform_values(&:address), push: push, logger: logger)
         both = Both.new(io, kernel)
-        runner = Runner.new(core: core, io: both, logger: logger)
+        runner = Runner.new(core: core, io: both, logger: logger, drain: -> { kernel.drain })
         api.runner = runner
         routes = Netlink::Monitor.new
         io.start

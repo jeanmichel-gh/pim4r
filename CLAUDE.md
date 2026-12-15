@@ -536,7 +536,7 @@ joins.
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
-| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18; 4h `pim4r capture`, `docs/capture.md`, #19 |
+| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18; 4h `pim4r capture`, `docs/capture.md`, #19; 4i the mixed-vendor tests with FRR, `docs/mixed-vendor.md` |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
@@ -636,3 +636,14 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   FRR sent in the fixtures, and run live on a veth and on `any`;
   `--protocol igmp` refused until IGMP is built, and the image left to
   step 8; opened as #19.
+- 2026-12-15: 4h merged as dadbcc3, with the owner's word. 4i: the
+  mixed-vendor tests, `pim4rd` and FRR's pimd through the kernel.
+  Section 3's phases with FRR as the RP and as the DR, and an Assert
+  won by each (`docs/mixed-vendor.md`). They found three things in
+  `pim4rd`, fixed with tests: a Register handled before its native
+  packet's upcall at the RP, so upcalls now come first; a receiver
+  joining while S sent waited up to 10 s for the kernel's unresolved
+  entry, which `Core` now lets go; and `rpf_missing` said "no route"
+  when only the state had gone. FRR 10.7.1 does not forward the first
+  Register's packet, can wait up to 31 s for its SPT bit, and keeps
+  forwarding as a sparse-mode Assert loser; the tests allow for each.

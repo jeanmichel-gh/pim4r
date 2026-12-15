@@ -63,6 +63,16 @@ class Netns
     run(ns, 'sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0')
   end
 
+  # Namespace ns is the network namespace of process pid, a container's
+  # (test/interop/frr_ns.rb): named as add names one, and deleted by
+  # stop, which removes only the name.
+  def adopt(ns, pid)
+    sh "ip netns attach #{name(ns)} #{pid}"
+    @made << ns
+    run(ns, 'ip link set lo up')
+    run(ns, 'sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0')
+  end
+
   # A veth pair: ifa with address a in namespace na, ifb with b in nb.
   def link(na, ifa, a, nb, ifb, b)
     add(na)
@@ -72,6 +82,25 @@ class Netns
       run(ns, "ip addr add #{address} dev #{i}")
       run(ns, "ip link set #{i} up")
     end
+  end
+
+  # A bridge br in namespace ns, with multicast snooping off: a LAN.
+  def bridge(ns, br)
+    add(ns)
+    run(ns, "ip link add #{br} type bridge mcast_snooping 0")
+    run(ns, "ip link set #{br} up")
+  end
+
+  # Interface ifname with address in namespace ns, a port of bridge br
+  # in namespace bns.
+  def port(bns, br, ns, ifname, address)
+    add(ns)
+    peer = "#{br}-#{ns}"[0, 15]
+    sh "ip link add #{ifname} netns #{name(ns)} type veth peer name #{peer} netns #{name(bns)}"
+    run(bns, "ip link set #{peer} master #{br}")
+    run(bns, "ip link set #{peer} up")
+    run(ns, "ip addr add #{address} dev #{ifname}")
+    run(ns, "ip link set #{ifname} up")
   end
 
   def run(ns, cmd)

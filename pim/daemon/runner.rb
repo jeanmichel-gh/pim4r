@@ -30,21 +30,38 @@ module PIM
     # push work here. The loop waits on its queue until the Core's next
     # timer, never sleeps, then runs what came and what is due; a burst
     # of route changes is one refresh. Copied from ldp4r's Runner.
+    #
+    # Upcalls come before packets: the kernel's order. A native packet
+    # and its copy in a Register reach two sockets read by two threads,
+    # so the Register can reach the queue first, though the kernel saw
+    # the native packet first; the RP would then forward both (4.4.2's
+    # SPT bit still clear). So before each packet the Runner has the
+    # kernel push what it holds (drain), and runs every upcall waiting
+    # (docs/kernel.md, "The kernel's order").
     class Runner
       attr_reader :core, :clock
 
       # io: the sockets (Io), or anything that answers act. logger:
-      # (level, message), for a job that raised.
-      def initialize(core:, io:, logger: ->(_l, _m) {})
+      # (level, message), for a job that raised. drain: called before
+      # each packet, to push the upcalls the kernel holds (Kernel#drain).
+      def initialize(core:, io:, logger: ->(_l, _m) {}, drain: -> {})
         @log = logger
         @core = core
         @io = io
+        @drain = drain
         @clock = core.clock
         @queue = Thread::Queue.new
+        @upcalls = Thread::Queue.new
         @thread = nil
       end
 
-      def push(item) = @queue.push(item)
+      # An upcall waits in a queue of its own, and wakes the loop.
+      def push(item)
+        return @queue.push(item) unless item[0] == :upcall
+
+        @upcalls.push(item)
+        @queue.push([:upcalls])
+      end
 
       def start
         @thread = Thread.new { run }
@@ -98,6 +115,13 @@ module PIM
         end
       end
 
+      # Every upcall waiting, in the kernel's order.
+      def upcalls
+        while (job = @upcalls.pop(timeout: 0))
+          guard(job) { act(@core.upcall(*job[1..])) }
+        end
+      end
+
       # The one thread owns the protocol: a job that raises is logged, and
       # the loop goes on with the next.
       def guard(job)
@@ -113,8 +137,11 @@ module PIM
 
       def work(job)
         case job[0]
-        when :packet then act(@core.receive(job[1], job[2]))
-        when :upcall then act(@core.upcall(*job[1..]))
+        when :packet
+          guard([:drain]) { @drain.call }
+          upcalls
+          act(@core.receive(job[1], job[2]))
+        when :upcalls then upcalls
         when :routes then @routes_changed = true
         when :call
           _, block, reply = job

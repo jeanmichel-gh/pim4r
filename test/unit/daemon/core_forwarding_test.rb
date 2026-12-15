@@ -150,6 +150,93 @@ class DaemonCoreForwarding_Test < Test::Unit::TestCase
     assert_include @l.events.since(0).map(&:kind), :rpf_missing
   end
 
+  # ---- A packet nobody wanted yet (docs/kernel.md).
+
+  # A first-hop router of an SSM group: fa on S's LAN, fb toward a
+  # downstream router, 10.0.16.2.
+  def first_hop
+    f = core(interfaces: { 'fa' => { 'address' => '10.0.99.1' }, 'fb' => { 'address' => '10.0.16.1' } })
+    f.mrib.add('10.0.99.0/24', interface: 'fa', pref: 0, metric: 0)
+    f.mrib.add('10.0.16.0/24', interface: 'fb', pref: 0, metric: 0)
+    f.start
+    f.receive('fb', ip('10.0.16.2', Hello.new(options: [{ type: :holdtime, value: 105 }, { type: :genid, value: 1 }])))
+    f
+  end
+
+  def ip(src, message)
+    payload = message.encode(src: src, dst: Core::ALL_PIM_ROUTERS)
+    [0x45, 0, 20 + payload.bytesize, 0, 0, 1, Codec::PROTOCOL, 0].pack('CCnnnCCn').b <<
+      IPAddr.new(src).hton << IPAddr.new(Core::ALL_PIM_ROUTERS).hton << payload
+  end
+
+  def join(upstream = '10.0.16.1')
+    ip('10.0.16.2', JoinPrune.new(upstream: upstream, groups: [{ group: "#{SSM}/32", joins: [{ source: "#{S}/32" }] }]))
+  end
+
+  # S's first packet comes before the Join: no entry, and the kernel
+  # holds S's packets 10 s with no upcall. The Join lets them go, once:
+  # an entry that goes nowhere, set and deleted. The next packet's
+  # NOCACHE sets the source tree's entry.
+  def test_a_join_after_the_first_packet_lets_the_kernel_go
+    f = first_hop
+    assert_equal [], mfcs(note(f.upcall(:nocache, 'fa', S, SSM))), 'nobody joined'
+    acts = note(f.receive('fb', join))
+    assert_equal ["(#{S},#{SSM}) from #{Tree::REGISTER_VIF} on []", "(#{S},#{SSM}) removed"],
+                 acts.grep(Core::Mfc).map(&:to_s) + acts.grep(Core::MfcGone).map(&:to_s)
+    again = note(f.receive('fb', join))
+    assert_equal [], again.grep(Core::Mfc) + again.grep(Core::MfcGone), 'once'
+    assert_equal ["(#{S},#{SSM}) from fa on [fb]"], mfcs(note(f.upcall(:nocache, 'fa', S, SSM)))
+    assert f.tree.spt_bit(S, SSM), "the packet's NOCACHE set the SPT bit"
+  end
+
+  # The kernel lets go by itself after 10 s: a Join after that sets
+  # nothing, and the next packet makes its NOCACHE anyway.
+  def test_a_held_key_is_forgotten_after_10_s
+    f = first_hop
+    note(f.upcall(:nocache, 'fa', S, SSM))
+    @clock.advance(Core::HELD)
+    acts = note(f.receive('fb', join))
+    assert_equal [], acts.grep(Core::Mfc) + acts.grep(Core::MfcGone)
+  end
+
+  # The (S,G) state gone with a route to S standing (here the Join's
+  # Prune; after a lost Assert in test/interop/mixed_assert_test.rb):
+  # the entry goes, and no rpf_missing says the route is missing.
+  def test_state_gone_with_a_route_is_no_rpf_missing
+    f = first_hop
+    note(f.receive('fb', join))
+    note(f.upcall(:nocache, 'fa', S, SSM))
+    prune = ip('10.0.16.2', JoinPrune.new(upstream: '10.0.16.1', groups: [{ group: "#{SSM}/32", prunes: [{ source: "#{S}/32" }] }]))
+    acts = note(f.receive('fb', prune))
+    @clock.advance(4)
+    acts += note(f.tick)
+    assert_equal ["(#{S},#{SSM}) removed"], acts.grep(Core::MfcGone).map(&:to_s)
+    assert_not_include f.events.since(0).map(&:kind), :rpf_missing
+  end
+
+  # Released once in 10 s: S's packets on another interface than
+  # RPF_interface(S), with the Join standing, make NOCACHEs Tree does
+  # not forward. Let go each time, every packet would make one.
+  def test_released_at_most_once_in_10_s
+    f = first_hop
+    note(f.upcall(:nocache, 'fa', S, SSM))
+    note(f.receive('fb', join))
+    acts = note(f.upcall(:nocache, 'fb', S, SSM))
+    assert_equal [], acts.grep(Core::Mfc) + acts.grep(Core::MfcGone), 'not let go again'
+    @clock.advance(Core::HELD)
+    acts = note(f.upcall(:nocache, 'fb', S, SSM))
+    assert_equal ["(#{S},#{SSM}) removed"], acts.grep(Core::MfcGone).map(&:to_s), 'once more after 10 s'
+  end
+
+  # Nothing to let go with no route to S.
+  def test_no_route_no_release
+    f = first_hop
+    f.mrib.remove('10.0.99.0/24')
+    note(f.routes_changed)
+    acts = note(f.upcall(:nocache, 'fa', S, SSM)) + note(f.receive('fb', join))
+    assert_equal [], acts.grep(Core::MfcGone)
+  end
+
   # ---- The switch to the source tree, at an ASM last-hop router.
 
   # A last-hop router of G: lr toward the RP, neighbor 10.0.13.1; ld

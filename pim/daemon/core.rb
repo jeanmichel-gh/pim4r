@@ -67,10 +67,17 @@ module PIM
     #   register VIF, so 4.4.2's checks hold for each Register;
     # - every COUNT_PERIOD, an entry whose packets on its incoming VIF
     #   went up is a packet for receive_data: the Keepalive Timer runs on
-    #   what the kernel forwarded. Packets on a wrong VIF are not.
+    #   what the kernel forwarded. Packets on a wrong VIF are not;
+    # - a NOCACHE that leaves no entry is held by the kernel for HELD
+    #   seconds, and the source's packets make no other upcall meanwhile.
+    #   When Tree comes to want them, as an SSM group's (S,G) Join before
+    #   its first packet on the source tree, Core sets an entry that goes
+    #   nowhere and deletes it, which lets the kernel go: the next packet
+    #   makes a NOCACHE (docs/kernel.md, "A packet nobody wanted yet").
     class Core
       ALL_PIM_ROUTERS = '224.0.0.13'
       COUNT_PERIOD = 10
+      HELD = 10
 
       # A message to send on interface to ALL-PIM-ROUTERS, from src.
       Multicast = Data.define(:interface, :message, :src) do
@@ -111,6 +118,8 @@ module PIM
         @kernel = kernel
         @mfc = {}
         @count_at = nil
+        @held = {}
+        @released = {}
         @events = events || Events.new(clock: -> { clock.wall })
         @neighbors = {}
         @producers = producers || Producers.new(Producers::DEFAULT.merge(config.producers))
@@ -204,6 +213,7 @@ module PIM
           register ? handle([register]) : []
         when :nocache
           out = interface == Tree::REGISTER_VIF ? [] : handle(@tree.receive_data(source: s, group: g, interface: interface, now: t))
+          @held[[s, g]] = t + HELD unless @mfc.key?([s, g])
           out + sync([s, g])
         when :wrvifwhole
           return sync([s, g]) if interface == Tree::REGISTER_VIF || packet.nil?
@@ -340,20 +350,27 @@ module PIM
         end
       end
 
-      # The kernel's entries made to agree with Tree: each set entry, and
-      # also, a key an upcall asked about.
+      # The kernel's entries made to agree with Tree: each set entry, each
+      # the kernel holds, and also, a key an upcall asked about.
       def sync(also = nil)
-        keys = @mfc.keys
+        t = now
+        @held.reject! { |_, till| till <= t }
+        @released.reject! { |_, till| till <= t }
+        keys = @mfc.keys | @held.keys
         keys |= [also] if also
         keys.flat_map do |s, g|
           want = @tree.forwarding(s, g)
           have = @mfc[[s, g]]
+          @held.delete([s, g]) if want
           if want.nil?
+            next release(s, g) if !have && @held.key?([s, g])
             next [] unless have
 
             @mfc.delete([s, g])
-            publish(:rpf_missing, "(#{s},#{g}): no route to #{have.spt ? s : (@tree.rp_set.rp(g) || 'an RP')}",
-                    level: :warn, data: { source: s, group: g })
+            toward = have.spt ? s : (@tree.rp_set.rp(g) || 'an RP')
+            if have.spt ? @tree.rpf_interface(s).nil? : @tree.rpf_interface_rp(g).nil?
+              publish(:rpf_missing, "(#{s},#{g}): no route to #{toward}", level: :warn, data: { source: s, group: g })
+            end
             gone(s, g)
           else
             spt = @tree.spt_bit(s, g)
@@ -375,6 +392,19 @@ module PIM
             [mfc]
           end
         end
+      end
+
+      # A held key let go, once in HELD, when a packet on RPF_interface(S)
+      # would now be forwarded: an entry that goes nowhere, set and
+      # deleted.
+      def release(source, group)
+        key = [source, group]
+        return [] if @released.key?(key) || @tree.rpf_interface(source).nil? || @tree.inherited_olist(source, group).empty?
+
+        @held.delete(key)
+        @released[key] = now + HELD
+        publish(:mfc, "(#{source},#{group}) released: the kernel held its packets", data: { source: source, group: group })
+        [Mfc.new(source, group, Tree::REGISTER_VIF, []), MfcGone.new(source, group)]
       end
 
       def gone(source, group)

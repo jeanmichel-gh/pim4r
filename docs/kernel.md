@@ -221,6 +221,63 @@ but a copy that comes up in an upcall and goes out of `pim4rd` as octets
 reaches the receiver with a wrong checksum, and the receiver drops it. A
 packet off a real wire has its checksum.
 
+### The kernel's order
+
+A native packet and its copy in a Register reach `pim4rd` on two
+sockets: the first as an upcall on the controller's socket, the second
+on the PIM socket. Each has its own thread, and both push to the one
+`Runner`. So the Register can reach the queue first, though the kernel
+saw the native packet first.
+
+At the RP that order matters (4.4.2). The Register's packet is
+forwarded while the SPT bit is clear, and the native packet's upcall is
+what sets it. Taken in the wrong order, the RP forwards both copies
+down the RP tree. Measured with FRR as the DR
+(`test/interop/forwarding_test.rb`): R sent packet 2 twice on `rl`, the
+native copy having reached R 0.2 ms before the Register.
+
+So upcalls come before packets:
+- **Before each packet**, the `Runner` has `Kernel#drain` push the
+  upcalls the controller's socket holds. The reader thread reads under
+  the same lock, so no upcall is between the socket and the queue
+  meanwhile.
+- **Then every upcall waiting runs**, in a queue of its own, and then
+  the packet.
+
+`test/unit/daemon/runner_test.rb` and `kernel_test.rb` hold this.
+
+## A packet nobody wanted yet
+
+A packet with no entry makes a `NOCACHE`, and the kernel keeps an
+unresolved entry for it. Measured in `test/kernel/unresolved_test.rb`,
+one packet every 0.25 s:
+- **The entry holds 10 s.** The source's packets wait in it, four at
+  most, or are dropped, and make no other upcall. `NOCACHE`s came at
+  0.12 s and 10.39 s. Linux sets the 10 s in `ipmr_cache_alloc_unres`
+  (`net/ipv4/ipmr.c`, v7.0).
+- **An entry set and deleted ends it.** The next packet made a
+  `NOCACHE` 0.13 s later.
+
+`Tree` sets no entry for a packet it does not forward yet: an SSM
+group's first packet before any Join, for one. Before this, the Join
+that came next set nothing, and the receiver waited until the kernel let
+go, up to 10 s. That is the usual case for SSM: a source that sends
+before its receivers join. Measured in `test/kernel/held_test.rb`, a
+Join that reached F 7.07 s after the source began got its first packet
+3.13 s later.
+
+So `Core` keeps each `NOCACHE`'s key that got no entry, for those 10 s.
+When `Tree` comes to want its packets (a packet on `RPF_interface(S)`
+would now be forwarded), `Core` sets an entry that goes nowhere and
+deletes it. The next packet makes a `NOCACHE`, and `Tree` takes it as
+any other: the SPT bit, the entry, the packet sent on. A key is let go
+at most once in 10 s. Packets on another interface than
+`RPF_interface(S)`, which `Tree` does not forward, make no upcall each.
+In `test/kernel/held_test.rb` the first packet was sent 0.24 s before
+the test saw the Join at F.
+
+`test/unit/daemon/core_forwarding_test.rb` holds the rules.
+
 ## The routes PIM reads
 
 `test/kernel/mrib_test.rb`, with `PIM::Netlink` and `PIM::KernelMrib`;
