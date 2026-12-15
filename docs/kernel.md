@@ -246,6 +246,38 @@ So upcalls come before packets:
 
 `test/unit/daemon/runner_test.rb` and `kernel_test.rb` hold this.
 
+## A packet nobody wanted yet
+
+A packet with no entry makes a `NOCACHE`, and the kernel keeps an
+unresolved entry for it. Measured in `test/kernel/unresolved_test.rb`,
+one packet every 0.25 s:
+- **The entry holds 10 s.** The source's packets wait in it, four at
+  most, or are dropped, and make no other upcall. `NOCACHE`s came at
+  0.12 s and 10.39 s. Linux sets the 10 s in `ipmr_cache_alloc_unres`
+  (`net/ipv4/ipmr.c`, v7.0).
+- **An entry set and deleted ends it.** The next packet made a
+  `NOCACHE` 0.13 s later.
+
+`Tree` sets no entry for a packet it does not forward yet: an SSM
+group's first packet before any Join, for one. Before this, the Join
+that came next set nothing, and the receiver waited until the kernel let
+go, up to 10 s. That is the usual case for SSM: a source that sends
+before its receivers join. Measured in `test/kernel/held_test.rb`, a
+Join that reached F 7.07 s after the source began got its first packet
+3.13 s later.
+
+So `Core` keeps each `NOCACHE`'s key that got no entry, for those 10 s.
+When `Tree` comes to want its packets (a packet on `RPF_interface(S)`
+would now be forwarded), `Core` sets an entry that goes nowhere and
+deletes it. The next packet makes a `NOCACHE`, and `Tree` takes it as
+any other: the SPT bit, the entry, the packet sent on. A key is let go
+at most once in 10 s. Packets on another interface than
+`RPF_interface(S)`, which `Tree` does not forward, make no upcall each.
+In `test/kernel/held_test.rb` the first packet was sent 0.24 s before
+the test saw the Join at F.
+
+`test/unit/daemon/core_forwarding_test.rb` holds the rules.
+
 ## The routes PIM reads
 
 `test/kernel/mrib_test.rb`, with `PIM::Netlink` and `PIM::KernelMrib`;
