@@ -1,0 +1,123 @@
+#--
+# Copyright 2026 Jean-Michel Esnault.
+# All rights reserved.
+# See LICENSE.txt for permissions.
+#
+#
+# This file is part of PIM4R.
+#
+# PIM4R is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# PIM4R is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with PIM4R.  If not, see <http://www.gnu.org/licenses/>.
+#++
+
+require 'test/unit'
+require 'tmpdir'
+require 'pim4r'
+require 'pim/daemon/config'
+
+# pim4rd's file: what it takes, its defaults, and each refusal by name.
+class DaemonConfig_Test < Test::Unit::TestCase
+  Config = PIM::Daemon::Config
+
+  def config(more = {}) = Config.new({ 'interfaces' => { 'eth1' => { 'address' => '10.0.12.1' } } }.merge(more))
+
+  def refused(more, message)
+    e = assert_raise(Config::Error) { config(more) }
+    assert_match(message, e.message)
+  end
+
+  def test_only_interfaces_is_needed
+    c = config
+    i = c.interfaces['eth1']
+    assert_equal ['10.0.12.1', 1, 30, 105, 0.5, 2.5, false, []],
+                 [i.address, i.dr_priority, i.hello_period, i.holdtime, i.propagation_delay, i.override_interval,
+                  i.point_to_point, i.secondary]
+    assert_equal ['@pim4rd', [], [], nil, []], [c.socket, c.addresses, c.static_rps, c.ssm, c.static_joins]
+    assert_equal({ policy: :rfc, period: 60, addresses: [], keepalive_period: 210, register_suppression_time: 60,
+                   register_probe_time: 5, spt_switch: :first_packet, assert_time: 180, assert_override_interval: 3 },
+                 c.tree_options)
+    assert_raise_message('interfaces is needed') { Config.new({}) }
+  end
+
+  def test_a_whole_file
+    Dir.mktmpdir do |d|
+      File.write("#{d}/r.yml", <<~YAML)
+        socket: /run/pim4rd.sock
+        interfaces:
+          eth1: { address: 10.0.12.1, dr_priority: 7, hello_period: 10, point_to_point: true, secondary: [10.0.12.5] }
+          eth2: { address: 10.0.98.1 }
+        addresses: [10.255.0.1]
+        static_rps:
+          - { group: 239.0.0.0/8, rp: 10.255.0.1, priority: 2 }
+        ssm: [232.0.0.0/8]
+        static_joins:
+          - { interface: eth2, group: 232.1.1.1, source: 10.0.99.50 }
+          - { interface: eth2, group: 239.1.1.1 }
+        spt_switch: never
+        policy: strict
+        preferences: { 89: 120 }
+        producers:
+          89: { kind: ospfd, socket: /run/ospfd.sock }
+      YAML
+      c = Config.load("#{d}/r.yml")
+      assert_equal [7, 10, 35, true, ['10.0.12.5']],
+                   c.interfaces['eth1'].to_h.values_at(:dr_priority, :hello_period, :holdtime, :point_to_point, :secondary)
+      assert_equal [{ group: '239.0.0.0/8', rp: '10.255.0.1', priority: 2 }], c.static_rps
+      assert_equal [{ interface: 'eth2', group: '232.1.1.1', source: '10.0.99.50' }, { interface: 'eth2', group: '239.1.1.1' }],
+                   c.static_joins
+      assert_equal [['232.0.0.0/8'], :never, :strict, { 89 => 120 }, { 89 => [:ospfd, '/run/ospfd.sock'] }],
+                   [c.ssm, c.spt_switch, c.policy, c.preferences, c.producers]
+      assert_equal({ kind: :ospfd, socket: '/run/ospfd.sock' }, c.to_hash[:producers][89])
+      assert_equal '/run/pim4rd.sock', Config.socket_path(c.socket)
+    end
+  end
+
+  def test_the_socket_path
+    assert_equal "\0pim4rd", Config.socket_path('@pim4rd')
+  end
+
+  def test_unknown_keys_are_refused_by_name
+    refused({ 'hello' => 1 }, /unknown key hello/)
+    refused({ 'interfaces' => { 'eth1' => { 'address' => '10.0.12.1', 'mtu' => 1 } } }, /unknown eth1 key mtu|unknown .*mtu/)
+    refused({ 'static_rps' => [{ 'group' => '224.0.0.0/4', 'rp' => '10.0.0.1', 'bidir' => true }] }, /bidir/)
+    refused({ 'producers' => { 89 => { 'kind' => 'ospfd', 'socket' => '/x', 'port' => 1 } } }, /port/)
+  end
+
+  def test_values_are_checked
+    refused({ 'interfaces' => { 'eth1' => { 'address' => '10.0.12.0/24' } } }, /not an IPv4 address/)
+    refused({ 'interfaces' => { 'eth1' => {} } }, /address/)
+    refused({ 'interfaces' => { 'eth1' => { 'address' => '10.0.12.1', 'dr_priority' => -1 } } }, /dr_priority/)
+    refused({ 'interfaces' => { 'eth1' => { 'address' => '10.0.12.1', 'point_to_point' => 'yes' } } }, /true or false/)
+    refused({ 'interfaces' => { 'eth1' => { 'address' => '10.0.12.1', 'hello_period' => 20_000 } } }, /hello_period 20000 is not a whole number from 1 to 18000/)
+    refused({ 'static_rps' => [{ 'group' => '10.0.0.0/8', 'rp' => '10.0.0.1' }] }, /not multicast/)
+    refused({ 'static_joins' => [{ 'interface' => 'eth1', 'group' => '232.0.0.0/8' }] }, /a range, not a group/)
+    refused({ 'static_joins' => [{ 'interface' => 'eth9', 'group' => '232.1.1.1' }] }, /eth9 is not among the interfaces/)
+    refused({ 'spt_switch' => 'later' }, /spt_switch is first_packet or never/)
+    refused({ 'policy' => 'loose' }, /policy is/)
+    refused({ 'assert_override_interval' => 180 }, /under assert_time/)
+    refused({ 'register_probe_time' => 30 }, /under half the register_suppression_time/)
+    refused({ 'preferences' => { 300 => 1 } }, /rtm_protocol/)
+    refused({ 'producers' => { 89 => { 'kind' => 'bird', 'socket' => '/x' } } }, /kind is ospfd or isisd/)
+    refused({ 'producers' => { 89 => { 'kind' => 'ospfd' } } }, /socket is needed/)
+  end
+
+  def test_a_file_that_is_not_yaml_or_not_there
+    assert_raise(Config::Error) { Config.load('/nonexistent/r.yml') }
+    Dir.mktmpdir do |d|
+      File.write("#{d}/r.yml", "interfaces: [\n")
+      assert_raise(Config::Error) { Config.load("#{d}/r.yml") }
+      File.write("#{d}/r.yml", "- 1\n")
+      assert_raise_message('the file is not a YAML mapping') { Config.load("#{d}/r.yml") }
+    end
+  end
+end

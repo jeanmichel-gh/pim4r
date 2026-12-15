@@ -1,0 +1,261 @@
+# pim4rd and pim4r-cli
+
+`pim4rd` is pim4r's PIM-SM router (routescope `docs/design/pim-sm.md`,
+"The daemon, pim4rd"). `pim4r-cli` reads it over its API.
+
+Step 4f built the protocol side, which this document describes:
+- PIM's messages on each interface;
+- its neighbors and DR;
+- the trees, with Joins, Prunes, Registers and Asserts;
+- the MRIB from the kernel's routes.
+
+Later parts of step 4 add the rest:
+- 4g, the kernel's multicast forwarding: the VIFs, the MFC, the upcalls, and the checks on an incoming Register at the RP. Until then pim4rd forwards no data.
+- 4h, `pim4r capture`.
+
+## Running it
+
+```sh
+sudo pim4rd -f r1.yml
+pim4r-cli show.neighbors
+```
+
+pim4rd needs root, or `CAP_NET_RAW`, for its raw sockets.
+
+Only one pim4rd runs in a network namespace. It holds the abstract
+socket `@pim4r-proto-103` as a lock, and a second pim4rd exits with
+status 1.
+
+On INT or TERM, pim4rd sends a Hello with Holdtime 0 on each interface
+before it exits (RFC 7761 4.3.1). Its neighbors then forget it at once.
+
+```
+Usage: pim4rd -f FILE [-s NAME] [--log FILE] [-d] [-v] [-h]
+```
+
+`-s` names the API socket. Without it, pim4rd takes the file's
+`socket`, then `$PIM4R_SOCKET`, then `@pim4rd`. A name that starts with
+`@` is in the abstract namespace, so each network namespace has its
+own. `pim4r-cli -s` takes the same names.
+
+## Its file
+
+The file is YAML. pim4rd refuses any key it does not know, and names
+that key. Only `interfaces` is needed.
+`pim/daemon/config.rb` has every key with its default.
+
+```yaml
+interfaces:
+  eth1: { address: 10.0.12.1, dr_priority: 9 }
+  eth2: { address: 10.0.98.1 }
+addresses: [10.255.0.1]
+static_rps:
+  - { group: 239.0.0.0/8, rp: 10.255.0.1 }
+static_joins:
+  - { interface: eth2, group: 232.1.1.1, source: 10.0.99.50 }
+  - { interface: eth2, group: 239.1.1.1 }
+producers:
+  89: { kind: ospfd, socket: /run/ospfv2/ospfd.sock }
+```
+
+`static_joins` stand for local members until IGMP is built. Each one is
+a group on an interface of pim4rd's, and an SSM group also names its
+source.
+
+`addresses` are the router's other addresses, a loopback's for
+example. `show.rp`'s `i_am_rp` and the RP's checks read them.
+
+## What it reads and sends
+
+Each PIM interface has a raw socket of protocol 103. That socket is:
+- bound to its interface with `SO_BINDTODEVICE`;
+- joined to ALL-PIM-ROUTERS, 224.0.0.13, there;
+- set to TTL 1, with multicast loop off.
+
+It reads the PIM packets that arrive on that interface, unicast ones
+included, and nothing from the other interfaces.
+
+One more raw socket, bound to no interface, sends the unicast
+Registers and Register-Stops. It names their source with `IP_PKTINFO`,
+so a Register-Stop leaves from the RP's address. The kernel gives this
+socket a copy of every PIM packet too, and pim4rd drops those copies.
+
+Only the Runner's thread touches the protocol state (`CLAUDE.md`, "Time
+and execution"). It is the one owner of each interface's
+`PIM::Neighbors`, of the one `PIM::Tree`, and of the events. The socket
+readers, the API and the route monitor only push work to it. A packet
+that raises is logged, and the loop goes on.
+
+pim4rd checks what it receives with `PIM::Validation`. A finding
+becomes an event. A message that the policy discards goes no further,
+and neither does a message of a type that no machine reads, such as
+PIM-DM's Graft. The Hello that must come before a router's first
+Join/Prune or Assert on an interface (4.3.1) goes out before it.
+
+## The MRIB
+
+The MRIB is `PIM::KernelMrib` (`docs/kernel.md`):
+- the routes, their interfaces and next hops are the kernel's;
+- the preference is by `rtm_protocol`, and `preferences` in the file
+  adds to the defaults or changes them;
+- the metric is the producer's own, asked of ospfd or isis4rd through
+  `producers`.
+
+When a route has no preference or no metric, `Tree` sends no Assert on
+it and yields instead (`docs/kernel.md`, "An unavailable preference or
+metric").
+
+pim4rd opens a netlink socket for route, nexthop and link messages
+before it reads any route. On each message it forgets what it read,
+and `Tree` runs again on the new routes. A burst of messages makes one
+refresh. When the kernel drops messages (`ENOBUFS`), pim4rd reads the
+routes again.
+
+## Its API
+
+pim4rd's API is one JSON object per line, in each direction, on a
+Unix socket. bgp4rd, isisd and ldp4rd answer in the same form.
+
+| Method | Answers |
+| --- | --- |
+| `api.info` | the version, the methods and the event kinds, for routescope's contract |
+| `show.neighbors` | each neighbor, by interface: its GenID, DR priority, holdtime, LAN Prune Delay and secondary addresses; `interface=` for one interface |
+| `show.interfaces` | each PIM interface: its address, DR, GenID and Hello timer |
+| `show.rp` | the static RP mappings, and whether this router is the RP |
+| `show.rpf` | for each source and RP in use, or `address=`: the route, the RPF interface and neighbor, the preference and the metric; `unavailable` says why one is missing |
+| `show.mroutes` | each (\*,G), (S,G) and (S,G,rpt): upstream state and timers, downstream interfaces, Asserts, the Register state, the olist; `group=` for one group |
+| `show.configuration` | the file as pim4rd read it, defaults included |
+| `events.subscribe` | a stream of events: `kinds=`, `since=` |
+
+Times are seconds from now. Later parts of step 4 add `show.mfc` (4g),
+`show.bsr` (step 5), `config.*` and `clear.mroutes`.
+
+The event kinds are `neighbor`, `dr`, `join_prune`, `mroute`,
+`register`, `assert`, `mrib_unavailable`, `finding` and `overflow`.
+Each event has bgp4rd's shape: `seq`, `time`, `level`, `kind`, `peer`,
+`message` and `data`. pim4rd logs each one too.
+
+## Its answers
+
+Recorded against FRR 10.7.1 in `test/interop/daemon_test.rb`'s lab, the
+second case: pim4rd on veth0 with FRR, a static join of
+(10.0.99.50, 232.1.1.1) on rcv0, and a static route to the source.
+
+```sh
+pim4r-cli show.neighbors
+```
+
+```json
+[
+  {
+    "interface": "veth0",
+    "address": "10.0.12.2",
+    "uptime": 2.1,
+    "expires_in": 4.0,
+    "holdtime": 4,
+    "dr_priority": 1,
+    "genid": 248251375,
+    "dr": false,
+    "propagation_delay": 0.5,
+    "override_interval": 2.5,
+    "tracking": false,
+    "secondary": []
+  }
+]
+```
+
+```sh
+pim4r-cli show.rpf
+```
+
+```json
+[
+  {
+    "address": "10.0.99.50",
+    "route": "10.0.99.0/24 via 10.0.12.2 on veth0 proto 4 pref 1 metric 0",
+    "interface": "veth0",
+    "neighbor": "10.0.12.2",
+    "pref": 1,
+    "metric": 0,
+    "protocol": 4
+  }
+]
+```
+
+```sh
+pim4r-cli show.mroutes
+```
+
+```json
+[
+  {
+    "kind": "sg",
+    "source": "10.0.99.50",
+    "group": "232.1.1.1",
+    "upstream": {
+      "state": "joined",
+      "rpf": "10.0.12.2 on veth0",
+      "join_timer": 57.9
+    },
+    "spt_bit": false,
+    "olist": [
+      "rcv0"
+    ]
+  }
+]
+```
+
+The SPT bit stays false until data from the source comes (4.2.2). That
+needs the kernel's upcalls of 4g.
+
+Two events from `events.subscribe kinds=neighbor,join_prune since=0`,
+each one line on the socket:
+
+```json
+{
+  "event": {
+    "seq": 2,
+    "time": "2026-12-15T04:53:46.986Z",
+    "level": "info",
+    "kind": "neighbor",
+    "peer": "10.0.12.2",
+    "message": "veth0: neighbor 10.0.12.2 up",
+    "data": { "address": "10.0.12.2", "interface": "veth0" }
+  }
+}
+```
+
+```json
+{
+  "event": {
+    "seq": 3,
+    "time": "2026-12-15T04:53:46.988Z",
+    "level": "info",
+    "kind": "join_prune",
+    "peer": "10.0.12.2",
+    "message": "send PIMv2, Join / Prune, length 34 on veth0 from 10.0.12.1",
+    "data": {
+      "interface": "veth0",
+      "src": "10.0.12.1",
+      "message": {
+        "type": "join_prune",
+        "upstream": "10.0.12.2",
+        "holdtime": 210,
+        "groups": [{ "group": "232.1.1.1/32", "joins": ["10.0.99.50"] }]
+      }
+    }
+  }
+}
+```
+
+## Tests
+
+- `test/unit/daemon/`: the file, the Core on a manual clock (two
+  routers on one LAN), the Runner, the sockets with fakes, the API and
+  the program's refusals.
+- `test/functional/programs_test.rb`: the API on its socket with the
+  Runner's thread, `pim4r-cli`, and the event stream.
+- `test/interop/daemon_test.rb`: `exe/pim4rd` itself against FRR's
+  pimd, as root. Both sides become neighbors and elect the same DR.
+  FRR forgets pim4rd at once on its goodbye. A static SSM join reaches
+  FRR once a route to the source comes.

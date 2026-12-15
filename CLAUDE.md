@@ -161,18 +161,25 @@ pim/mroute.rb       PIM::Mroute: the multicast routing socket's options,
                     counters (linux/mroute.h)
 pim/fault.rb        PIM::Fault: the catalog of crafted messages
 pim/behaviour.rb    PIM::Behaviour: neighbors that misbehave over time
-pim/runtime/        the clock and the scheduler, as bfd4r's
-pim/daemon/         pim4rd and pim4r-cli
+pim/runtime/        the clock, as ldp4r's: MonotonicClock and ManualClock
+pim/logging.rb      PIM::Logging: log lines to a file or standard output
+pim/daemon/         pim4rd and pim4r-cli (docs/daemon.md): config.rb, the
+                    file; core.rb, Neighbors per interface, one Tree, the
+                    MRIB and the events; io.rb, the raw sockets;
+                    runner.rb, the one thread; api.rb, the JSON-lines
+                    API; events.rb; server.rb, the program; client.rb
+                    and cli.rb, pim4r-cli
 pim/sim/            pim4r-sim
 igmp/               IGMP, after PIM-SM's step 5 (igmp.md)
-exe/                the programs
+exe/                the programs: pim4rd, pim4r-cli
 test/unit/          the unit tier: one test file per source file
 test/unit/docs/     tests that hold docs/ to the code
 test/functional/    the functional tier: programs in one process;
                     section_three_test.rb, RFC 7761 section 3 on Net
 test/interop/       the interop tier: against FRR's pimd, root. lab.rb
                     runs FRR natively or from its image; hello_peer.rb
-                    is our side, Neighbors and Tree on a raw socket
+                    is our side, Neighbors and Tree on a raw socket;
+                    daemon_test.rb runs exe/pim4rd itself
 test/kernel/        step 0's measurements of the kernel, root, kept as
                     tests; mroute_agent.rb, mrib_agent.rb, send.rb and
                     receive.rb are their tools in each namespace
@@ -186,8 +193,8 @@ test/fixtures/      captures of FRR's pimd and pim6d, and record-frr.sh,
                     record.sh; producers/, FRR's assert metrics beside
                     ospfd's and isisd's routes one hop on, and record.sh
 docs/               building-objects.md; kernel.md, step 0's
-                    measurements; then daemon.md, sim.md, capture.md,
-                    fault-matrix.md
+                    measurements; daemon.md, pim4rd and pim4r-cli; then
+                    sim.md, capture.md, fault-matrix.md
 ```
 
 ## Conventions
@@ -400,6 +407,7 @@ sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/join_prune_wire_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/upstream_wire_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/register_wire_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/assert_wire_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/daemon_test.rb
 ```
 
 The kernel tier, as root:
@@ -508,7 +516,7 @@ joins.
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
-| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16 |
+| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17 |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
@@ -583,3 +591,12 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   preference or metric as the design says. It sends no Assert or
   AssertCancel, yields to a valid Assert on that interface alone, and
   answers a `MribUnavailable`; opened as #16.
+- 2026-12-15: 4e merged as 1cf9a43, after its interop peer's connected
+  routes were given preference and metric 0. 4f: `pim4rd` and
+  `pim4r-cli`, the protocol without the kernel's forwarding: the file,
+  a raw socket per interface, `Neighbors` and `Tree` on one thread,
+  `KernelMrib` following the route monitor, the JSON-lines API and its
+  events; checked against FRR, with an adjacency, the goodbye and a
+  static SSM join; opened as #17. The rest of step 4 is 4g, the kernel's
+  forwarding with the Register checks at the RP and delivery while the
+  SPT switch waits; 4h, `pim4r capture`; 4i, the mixed-vendor tests.
