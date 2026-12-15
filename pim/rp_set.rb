@@ -47,8 +47,14 @@ module PIM
     # for IPv6 (4.7.2). BSR gives its own in each Bootstrap.
     DEFAULT_HASH_MASK_LEN = { Socket::AF_INET => 30, Socket::AF_INET6 => 126 }.freeze
 
-    # One mapping. origin is :static or :bsr.
-    Mapping = Data.define(:group, :rp, :priority, :origin) do
+    # One mapping. origin is :static or :bsr. hash_mask_len is the
+    # mask its mechanism gave, a BSR's from its Bootstrap (RFC 5059
+    # 3.1.5); nil for the default.
+    Mapping = Data.define(:group, :rp, :priority, :origin, :hash_mask_len) do
+      def initialize(group:, rp:, priority:, origin:, hash_mask_len: nil)
+        super
+      end
+
       def to_s = "#{group}/#{group.prefix} RP #{rp} priority #{priority} #{origin}"
     end
 
@@ -67,9 +73,9 @@ module PIM
 
     # A group range to an RP. The same range and RP again replaces the
     # old mapping.
-    def add(group:, rp:, priority: 0, origin: :static)
+    def add(group:, rp:, priority: 0, origin: :static, hash_mask_len: nil)
       g = IPAddr.new(group.to_s)
-      m = Mapping.new(g, IPAddr.new(rp.to_s).to_s, priority, origin)
+      m = Mapping.new(g, IPAddr.new(rp.to_s).to_s, priority, origin, hash_mask_len)
       @mappings.reject! { _1.group == g && _1.group.prefix == g.prefix && _1.rp == m.rp }
       @mappings << m
       m
@@ -104,13 +110,16 @@ module PIM
     end
 
     # RP(G): the RP's address, or nil when no range matches. One
-    # candidate is the RP; among several, the hash decides (4.7.1, 4.7.2).
+    # candidate is the RP; among several, the hash decides (4.7.1, 4.7.2),
+    # with their mechanism's mask when they all have the same one.
     def rp(group)
-      list = candidates(group).map(&:rp).uniq
+      found = candidates(group)
+      list = found.map(&:rp).uniq
       return list.first if list.size <= 1
 
       a = IPAddr.new(group.to_s)
-      mask = hash_mask_len(a.family)
+      masks = found.map(&:hash_mask_len).uniq
+      mask = masks.size == 1 && masks.first ? masks.first : hash_mask_len(a.family)
       list.max_by { [RpSet.hash_value(a, _1, mask), IPAddr.new(_1).to_i] }
     end
     alias call rp
