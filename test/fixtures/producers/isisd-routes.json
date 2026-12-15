@@ -1,0 +1,80 @@
+[
+  {
+    "level": 2,
+    "prefix": "10.0.12.0/24",
+    "metric": 11,
+    "external": false,
+    "up_down": false,
+    "next_hops": [
+      {
+        "address": "10.0.60.1",
+        "interface": "wo"
+      }
+    ]
+  },
+  {
+    "level": 2,
+    "prefix": "10.0.13.0/24",
+    "metric": 6,
+    "external": false,
+    "up_down": false,
+    "next_hops": [
+      {
+        "address": "10.0.60.1",
+        "interface": "wo"
+      }
+    ]
+  },
+  {
+    "level": 2,
+    "prefix": "10.0.60.0/24",
+    "metric": 2,
+    "external": false,
+    "up_down": false,
+    "next_hops": [
+      {
+        "address": "10.0.60.1",
+        "interface": "wo"
+      }
+    ]
+  },
+  {
+    "level": 2,
+    "prefix": "10.0.23.0/24",
+    "metric": 11,
+    "external": false,
+    "up_down": false,
+    "next_hops": [
+      {
+        "address": "10.0.60.1",
+        "interface": "wo"
+      }
+    ]
+  },
+  {
+    "level": 2,
+    "prefix": "10.0.99.0/24",
+    "metric": 18,
+    "external": false,
+    "up_down": false,
+    "next_hops": [
+      {
+        "address": "10.0.60.1",
+        "interface": "wo"
+      }
+    ]
+  },
+  {
+    "level": 2,
+    "prefix": "10.0.95.0/24",
+    "metric": 15,
+    "external": false,
+    "up_down": false,
+    "next_hops": [
+      {
+        "address": "10.0.60.1",
+        "interface": "wo"
+      }
+    ]
+  }
+]

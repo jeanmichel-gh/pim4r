@@ -1,0 +1,178 @@
+{
+  "routes": [
+    {
+      "prefix": "1.1.1.1/32",
+      "path_type": "intra",
+      "cost": 1,
+      "type2_cost": null,
+      "area": "0.0.0.0",
+      "next_hops": [
+        {
+          "interface": "wo",
+          "gateway": "10.0.60.1"
+        }
+      ],
+      "advr": "1.1.1.1",
+      "tag": null,
+      "forwarding": null,
+      "spf_run": 2
+    },
+    {
+      "prefix": "2.2.2.2/32",
+      "path_type": "intra",
+      "cost": 11,
+      "type2_cost": null,
+      "area": "0.0.0.0",
+      "next_hops": [
+        {
+          "interface": "wo",
+          "gateway": "10.0.60.1"
+        }
+      ],
+      "advr": "2.2.2.2",
+      "tag": null,
+      "forwarding": null,
+      "spf_run": 4
+    },
+    {
+      "prefix": "10.0.12.0/24",
+      "path_type": "intra",
+      "cost": 11,
+      "type2_cost": null,
+      "area": "0.0.0.0",
+      "next_hops": [
+        {
+          "interface": "wo",
+          "gateway": "10.0.60.1"
+        }
+      ],
+      "advr": "2.2.2.2",
+      "tag": null,
+      "forwarding": null,
+      "spf_run": 2
+    },
+    {
+      "prefix": "10.0.13.0/24",
+      "path_type": "intra",
+      "cost": 6,
+      "type2_cost": null,
+      "area": "0.0.0.0",
+      "next_hops": [
+        {
+          "interface": "wo",
+          "gateway": "10.0.60.1"
+        }
+      ],
+      "advr": "3.3.3.3",
+      "tag": null,
+      "forwarding": null,
+      "spf_run": 2
+    },
+    {
+      "prefix": "10.0.23.0/24",
+      "path_type": "intra",
+      "cost": 11,
+      "type2_cost": null,
+      "area": "0.0.0.0",
+      "next_hops": [
+        {
+          "interface": "wo",
+          "gateway": "10.0.60.1"
+        }
+      ],
+      "advr": "3.3.3.3",
+      "tag": null,
+      "forwarding": null,
+      "spf_run": 4
+    },
+    {
+      "prefix": "10.0.60.0/24",
+      "path_type": "intra",
+      "cost": 1,
+      "type2_cost": null,
+      "area": "0.0.0.0",
+      "next_hops": [
+        {
+          "interface": "wo",
+          "gateway": null
+        }
+      ],
+      "advr": "6.6.6.6",
+      "tag": null,
+      "forwarding": null,
+      "spf_run": 1
+    },
+    {
+      "prefix": "10.0.96.0/24",
+      "path_type": "ext1",
+      "cost": 48,
+      "type2_cost": null,
+      "area": null,
+      "next_hops": [
+        {
+          "interface": "wo",
+          "gateway": "10.0.60.1"
+        }
+      ],
+      "advr": "2.2.2.2",
+      "tag": 0,
+      "forwarding": "10.0.99.50",
+      "spf_run": 4
+    },
+    {
+      "prefix": "10.0.98.0/24",
+      "path_type": "ext2",
+      "cost": 18,
+      "type2_cost": 50,
+      "area": null,
+      "next_hops": [
+        {
+          "interface": "wo",
+          "gateway": "10.0.60.1"
+        }
+      ],
+      "advr": "2.2.2.2",
+      "tag": 0,
+      "forwarding": "10.0.99.50",
+      "spf_run": 4
+    },
+    {
+      "prefix": "10.0.99.0/24",
+      "path_type": "intra",
+      "cost": 18,
+      "type2_cost": null,
+      "area": "0.0.0.0",
+      "next_hops": [
+        {
+          "interface": "wo",
+          "gateway": "10.0.60.1"
+        }
+      ],
+      "advr": "2.2.2.2",
+      "tag": null,
+      "forwarding": null,
+      "spf_run": 4
+    }
+  ],
+  "routers": [
+    {
+      "prefix": "2.2.2.2/32",
+      "path_type": "intra",
+      "cost": 11,
+      "type2_cost": null,
+      "area": "0.0.0.0",
+      "next_hops": [
+        {
+          "interface": "wo",
+          "gateway": "10.0.60.1"
+        }
+      ],
+      "advr": "2.2.2.2",
+      "tag": null,
+      "forwarding": null,
+      "router_id": "2.2.2.2",
+      "abr": false,
+      "asbr": true
+    }
+  ]
+}
