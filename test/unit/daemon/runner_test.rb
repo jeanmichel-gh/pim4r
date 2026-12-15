@@ -26,8 +26,8 @@ require 'pim/runtime/clock'
 require 'pim/daemon/runner'
 
 # The Runner's loop with a fake Core: a job that raises is logged and the
-# loop goes on, a burst of route changes is one refresh, and stop sends
-# the Hellos with Holdtime 0 first.
+# loop goes on, a burst of route changes is one refresh, upcalls come
+# before packets, and stop sends the Hellos with Holdtime 0 first.
 class DaemonRunner_Test < Test::Unit::TestCase
   include PIM::Daemon
 
@@ -43,6 +43,8 @@ class DaemonRunner_Test < Test::Unit::TestCase
     def tick = []
     def stop = (@calls << :stop) && [:bye]
     def routes_changed = (@calls << :routes) && [:refresh]
+
+    def upcall(*args) = (@calls << [:upcall, *args]) && []
 
     def receive(interface, packet)
       raise ArgumentError, 'bad' if packet == 'bad'
@@ -94,6 +96,36 @@ class DaemonRunner_Test < Test::Unit::TestCase
     assert_equal :refresh, @io.acted.pop(timeout: 2)
     @runner.on_loop { nil }
     assert @core.calls.empty?, 'one refresh only'
+  end
+
+  # The kernel's order: an upcall waiting is handled before a packet,
+  # though it came to the queue after it. A Register before the native
+  # packet it copies would be forwarded at the RP (docs/kernel.md).
+  def test_an_upcall_waiting_comes_before_a_packet
+    @runner.on_loop do
+      @runner.push([:packet, 'eth1', 'register'])
+      @runner.push([:upcall, :wrvifwhole, 'eth0', '10.1.0.2', '239.1.1.1', 'native'])
+    end
+    assert_equal [:upcall, :wrvifwhole, 'eth0', '10.1.0.2', '239.1.1.1', 'native'], @core.calls.pop(timeout: 2)
+    assert_equal %w[eth1 register], @core.calls.pop(timeout: 2)
+  end
+
+  # Before a packet the kernel pushes the upcalls it holds, and they
+  # come first.
+  def test_the_kernel_is_drained_before_a_packet
+    @runner.stop
+    @core.calls.clear
+    runner = nil
+    drained = 0
+    drain = lambda do
+      drained += 1
+      runner.push([:upcall, :wrvifwhole, 'eth0', '10.1.0.2', '239.1.1.1', 'native']) if drained == 1
+    end
+    runner = @runner = Runner.new(core: @core, io: @io, drain: drain).start
+    runner.push([:packet, 'eth1', 'register'])
+    assert_equal :upcall, @core.calls.pop(timeout: 2)&.first
+    assert_equal %w[eth1 register], @core.calls.pop(timeout: 2)
+    assert_equal 1, drained
   end
 
   def test_stop_sends_the_goodbye_first

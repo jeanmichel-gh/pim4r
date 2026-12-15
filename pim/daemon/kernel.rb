@@ -61,6 +61,7 @@ module PIM
         @cache = cache
         @vifs = {}
         @thread = nil
+        @reading = Mutex.new
       end
 
       def start
@@ -96,6 +97,24 @@ module PIM
         end
       end
 
+      # Pushes the upcalls the kernel has queued and the reader has not
+      # read, and answers their number. The Runner calls it before a
+      # packet: with the reader's own lock, so no upcall is between the
+      # socket and the Runner's queue meanwhile (docs/kernel.md, "The
+      # kernel's order").
+      def drain
+        sock = @mroute&.socket or return 0
+        @reading.synchronize do
+          n = 0
+          while (data = sock.recv_nonblock(65_535, exception: false)).is_a?(String)
+            n += 1 if pushed(data)
+          end
+          n
+        end
+      rescue IOError, SystemCallError
+        0
+      end
+
       # SIOCGETSGCNT's counters of the (source, group) entry, or nil.
       def counts(source, group) = @mroute.counts(source, group)
 
@@ -123,6 +142,14 @@ module PIM
 
       private
 
+      # An upcall pushed, with its VIF named; nil for none.
+      def pushed(data)
+        up = Mroute.upcall(data) or return
+        name = @vifs[up.vif] or return
+        @log.call(:debug, "upcall #{up.type} on #{name}: (#{up.source},#{up.group})")
+        @push.call([:upcall, up.type, name, up.source, up.group, up.packet])
+      end
+
       # The proc file prints each address as a host-order word.
       def hex(word) = IPAddr.new_ntoh([word.to_i(16)].pack('L')).to_s
 
@@ -130,9 +157,11 @@ module PIM
         sock = @mroute.socket
         Thread.new do
           loop do
-            up = Mroute.upcall(sock.recv(65_535)) or next
-            name = @vifs[up.vif] or next
-            @push.call([:upcall, up.type, name, up.source, up.group, up.packet])
+            sock.wait_readable
+            @reading.synchronize do
+              data = sock.recv_nonblock(65_535, exception: false)
+              pushed(data) if data.is_a?(String)
+            end
           end
         rescue IOError, SystemCallError => e
           @log.call(:error, "upcalls: reading stopped: #{e.message}") unless sock.closed?

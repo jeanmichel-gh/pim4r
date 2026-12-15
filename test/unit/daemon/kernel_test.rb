@@ -138,6 +138,28 @@ class DaemonKernel_Test < Test::Unit::TestCase
     assert_nil @pushed.pop(timeout: 0.2)
   end
 
+  # drain: every upcall the socket held is pushed by the time it
+  # returns, whether it or the reader read it.
+  # drain alone reads them: the reader thread is not started here.
+  def test_drain_pushes_what_the_socket_holds
+    @kernel = Kernel.new(interfaces: %w[lo], push: ->(x) { @pushed << x }, mroute: @mroute, deliver: @deliver,
+                         cache: @cache.path)
+    @kernel.define_singleton_method(:reader) { nil }
+    @kernel.start
+    up = [0x45, 0, 0, 0, 0, 0].pack('C6').b + "\x00\x00".b + [4, 0, 0, 0].pack('CCCC') +
+         IPAddr.new('10.1.0.2').hton + IPAddr.new('239.1.1.1').hton + 'p'
+    5.times { @mroute.peer.send(up, 0) }
+    assert_equal 5, @kernel.drain
+    got = Array.new(5) { @pushed.pop(timeout: 0) }
+    assert_equal [[:upcall, :wrvifwhole, 'lo', '10.1.0.2', '239.1.1.1', 'p']] * 5, got
+    assert_equal 0, @kernel.drain
+    assert_nil @pushed.pop(timeout: 0.2)
+  end
+
+  def test_drain_before_start_is_nothing
+    assert_equal 0, Kernel.new(interfaces: %w[lo], push: ->(_) {}).drain
+  end
+
   def test_the_entries_from_the_proc_file
     started
     a, b = @kernel.entries

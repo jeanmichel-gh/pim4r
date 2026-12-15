@@ -221,6 +221,31 @@ but a copy that comes up in an upcall and goes out of `pim4rd` as octets
 reaches the receiver with a wrong checksum, and the receiver drops it. A
 packet off a real wire has its checksum.
 
+### The kernel's order
+
+A native packet and its copy in a Register reach `pim4rd` on two
+sockets: the first as an upcall on the controller's socket, the second
+on the PIM socket. Each has its own thread, and both push to the one
+`Runner`. So the Register can reach the queue first, though the kernel
+saw the native packet first.
+
+At the RP that order matters (4.4.2). The Register's packet is
+forwarded while the SPT bit is clear, and the native packet's upcall is
+what sets it. Taken in the wrong order, the RP forwards both copies
+down the RP tree. Measured with FRR as the DR
+(`test/interop/forwarding_test.rb`): R sent packet 2 twice on `rl`, the
+native copy having reached R 0.2 ms before the Register.
+
+So upcalls come before packets:
+- **Before each packet**, the `Runner` has `Kernel#drain` push the
+  upcalls the controller's socket holds. The reader thread reads under
+  the same lock, so no upcall is between the socket and the queue
+  meanwhile.
+- **Then every upcall waiting runs**, in a queue of its own, and then
+  the packet.
+
+`test/unit/daemon/runner_test.rb` and `kernel_test.rb` hold this.
+
 ## The routes PIM reads
 
 `test/kernel/mrib_test.rb`, with `PIM::Netlink` and `PIM::KernelMrib`;
