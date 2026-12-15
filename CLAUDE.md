@@ -173,8 +173,13 @@ pim/daemon/         pim4rd and pim4r-cli (docs/daemon.md): config.rb, the
                     API; events.rb; server.rb, the program; client.rb
                     and cli.rb, pim4r-cli
 pim/sim/            pim4r-sim
+pim/capture.rb      pim4r capture (docs/capture.md): its options, tcpdump,
+                    one JSON line per frame; not loaded by pim4r.rb
+pim/capture/        field.rb, a field's shape; pcap.rb, the pcap reader;
+                    frame.rb, Ethernet or Linux cooked, IPv4 or IPv6;
+                    dissect.rb, PIM walked from its octets
 igmp/               IGMP, after PIM-SM's step 5 (igmp.md)
-exe/                the programs: pim4rd, pim4r-cli
+exe/                the programs: pim4rd, pim4r-cli, pim4r (capture)
 test/unit/          the unit tier: one test file per source file
 test/unit/docs/     tests that hold docs/ to the code
 test/functional/    the functional tier: programs in one process;
@@ -187,12 +192,15 @@ test/kernel/        step 0's measurements of the kernel, root, kept as
                     tests; mroute_agent.rb, mrib_agent.rb, send.rb,
                     receive.rb, register_send.rb and flood.rb are their
                     tools in each namespace; forwarding_test.rb runs
-                    three pim4rds through the kernel
+                    three pim4rds through the kernel; capture_test.rb
+                    runs pim4r capture on a veth, with pim_send.rb
+                    sending PIM from the other end
 test/support/       helpers for the tests; netns.rb, the kernel tier's
                     namespaces; net.rb, Net: routers, each a
                     Tree and its Neighbors, on LANs in memory, on a
                     manual clock, every message encoded and parsed
-test/fixtures/      captures of FRR's pimd and pim6d, and record-frr.sh,
+test/fixtures/      captures of FRR's pimd and pim6d, tcpdump's line for
+                    each packet (*.tcpdump.txt), and record-frr.sh,
                     which records them; frr-routes/, FRR's route table
                     with OSPF, IS-IS, connected and static routes, and
                     record.sh; producers/, FRR's assert metrics beside
@@ -425,9 +433,11 @@ sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/wrong_vif_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/mrib_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/deliver_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/forwarding_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/capture_test.rb
 ```
 
-`forwarding_test.rb` needs `ethtool` and `tc`'s netem.
+`forwarding_test.rb` needs `ethtool` and `tc`'s netem;
+`capture_test.rb` needs tcpdump.
 
 On ospflab, run them under the VM's lock, as a gate:
 `~/routescope/tools/vm-lock shared "pim4r wire checks" -- sudo env ...`.
@@ -526,7 +536,7 @@ joins.
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
-| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18 |
+| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18; 4h `pim4r capture`, `docs/capture.md`, #19 |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
@@ -620,3 +630,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   namespaces lose and double no packet across both switches, forward
   no Register 4.4.2 refuses, and deliver on the RP tree while a flood
   holds the switch back; opened as #18.
+- 2026-12-15: 4g merged as 4f2d6c3, with the owner's word. 4h:
+  `pim4r capture --protocol pim`, PIM dissected for routescope's packet
+  pane as ldp4r's helper does, held to tcpdump's line for every packet
+  FRR sent in the fixtures, and run live on a veth and on `any`;
+  `--protocol igmp` refused until IGMP is built, and the image left to
+  step 8; opened as #19.

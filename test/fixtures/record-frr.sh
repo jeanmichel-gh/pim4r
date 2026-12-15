@@ -112,6 +112,11 @@ def read(p):
 h, a = read(sys.argv[1]); _, b = read(sys.argv[2])
 open(sys.argv[3], 'wb').write(h + b''.join(r for _, r in sorted(a + b, key=lambda x: x[0])))
 PY
+# tcpdump's line of each packet, for pim4r capture's summaries
+# (test/unit/capture_test.rb).
+for f in frr-pim frr-pim6; do
+  tcpdump -nr "$OUT/$f.pcap" 2>/dev/null | grep -o 'PIM.*' > "$OUT/$f.tcpdump.txt"
+done
 for f in frr-pim frr-pim6; do
   echo "$f.pcap:"; tcpdump -nr "$OUT/$f.pcap" 2>/dev/null | awk '{ $1 = ""; print }' | sed -E 's/, length [0-9]+//' |
     sed -E 's/^ IP6? //; s/ > [^:]*:/:/' | awk -F': ' '{ print $2 }' | sed -E 's/,.*//' | sort | uniq -c
