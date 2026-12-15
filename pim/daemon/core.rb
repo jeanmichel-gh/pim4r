@@ -367,8 +367,10 @@ module PIM
             next [] unless have
 
             @mfc.delete([s, g])
-            publish(:rpf_missing, "(#{s},#{g}): no route to #{have.spt ? s : (@tree.rp_set.rp(g) || 'an RP')}",
-                    level: :warn, data: { source: s, group: g })
+            toward = have.spt ? s : (@tree.rp_set.rp(g) || 'an RP')
+            if have.spt ? @tree.rpf_interface(s).nil? : @tree.rpf_interface_rp(g).nil?
+              publish(:rpf_missing, "(#{s},#{g}): no route to #{toward}", level: :warn, data: { source: s, group: g })
+            end
             gone(s, g)
           else
             spt = @tree.spt_bit(s, g)

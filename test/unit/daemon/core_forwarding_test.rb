@@ -199,6 +199,21 @@ class DaemonCoreForwarding_Test < Test::Unit::TestCase
     assert_equal [], acts.grep(Core::Mfc) + acts.grep(Core::MfcGone)
   end
 
+  # The (S,G) state gone with a route to S standing (here the Join's
+  # Prune; after a lost Assert in test/interop/mixed_assert_test.rb):
+  # the entry goes, and no rpf_missing says the route is missing.
+  def test_state_gone_with_a_route_is_no_rpf_missing
+    f = first_hop
+    note(f.receive('fb', join))
+    note(f.upcall(:nocache, 'fa', S, SSM))
+    prune = ip('10.0.16.2', JoinPrune.new(upstream: '10.0.16.1', groups: [{ group: "#{SSM}/32", prunes: [{ source: "#{S}/32" }] }]))
+    acts = note(f.receive('fb', prune))
+    @clock.advance(4)
+    acts += note(f.tick)
+    assert_equal ["(#{S},#{SSM}) removed"], acts.grep(Core::MfcGone).map(&:to_s)
+    assert_not_include f.events.since(0).map(&:kind), :rpf_missing
+  end
+
   # Released once in 10 s: S's packets on another interface than
   # RPF_interface(S), with the Join standing, make NOCACHEs Tree does
   # not forward. Let go each time, every packet would make one.
