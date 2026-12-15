@@ -28,6 +28,8 @@ jobs:
         with:
           ruby-version: '3.3'
           bundler-cache: true
+      - name: tcpdump, for capture_test.rb
+        run: command -v tcpdump || (sudo apt-get update -qq && sudo apt-get install -y -qq tcpdump)
       - name: The kernel's contracts, as root
         run: |
           uname -r
