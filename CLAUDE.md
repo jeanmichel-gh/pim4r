@@ -165,8 +165,11 @@ pim/runtime/        the clock, as ldp4r's: MonotonicClock and ManualClock
 pim/logging.rb      PIM::Logging: log lines to a file or standard output
 pim/daemon/         pim4rd and pim4r-cli (docs/daemon.md): config.rb, the
                     file; core.rb, Neighbors per interface, one Tree, the
-                    MRIB and the events; io.rb, the raw sockets;
-                    runner.rb, the one thread; api.rb, the JSON-lines
+                    MRIB, the events and the kernel's entries; io.rb,
+                    the raw sockets; kernel.rb, the kernel's multicast
+                    forwarding, its VIFs, entries and upcalls;
+                    deliver.rb, a packet sent out of an interface as it
+                    is; runner.rb, the one thread; api.rb, the JSON-lines
                     API; events.rb; server.rb, the program; client.rb
                     and cli.rb, pim4r-cli
 pim/sim/            pim4r-sim
@@ -181,8 +184,10 @@ test/interop/       the interop tier: against FRR's pimd, root. lab.rb
                     is our side, Neighbors and Tree on a raw socket;
                     daemon_test.rb runs exe/pim4rd itself
 test/kernel/        step 0's measurements of the kernel, root, kept as
-                    tests; mroute_agent.rb, mrib_agent.rb, send.rb and
-                    receive.rb are their tools in each namespace
+                    tests; mroute_agent.rb, mrib_agent.rb, send.rb,
+                    receive.rb, register_send.rb and flood.rb are their
+                    tools in each namespace; forwarding_test.rb runs
+                    three pim4rds through the kernel
 test/support/       helpers for the tests; netns.rb, the kernel tier's
                     namespaces; net.rb, Net: routers, each a
                     Tree and its Neighbors, on LANs in memory, on a
@@ -325,15 +330,16 @@ From the design (`pim-sm.md`, "What exists" and "The daemon"):
     VIF;
   - **a Register at the RP:** Linux decapsulates it itself onto
     `pimreg`, never a Null-Register. It makes none of 4.4.2's checks,
-    and forwards before `pim4rd` reads the copy. So keeping to 4.4.2
-    (outer destination, `I_am_RP(G)`, RP(G)) is a requirement on the
-    daemon, with a test, not yet met;
+    and forwards before `pim4rd` reads the copy. So `pim4rd` gives the
+    kernel no entry that forwards from `pimreg`, and sends a Register's
+    packet itself once `Tree` has checked it (4g);
   - **the switch to the SPT:** `WRONGVIF`, with `MRT_ASSERT` and
     `MRT_PIM` on, names the VIF a packet came in on. Its 3 s are a rate
     limit, not a bound: downstream packets can take every window. One
-    naming `RPF_interface(S)` goes through `Update_SPTbit`, and the
-    daemon's tests must show the RP tree delivering while the switch
-    waits;
+    naming `RPF_interface(S)` goes through `Update_SPTbit`. `pim4rd`
+    sets `MRT_PIM` to `IGMPMSG_WRVIFWHOLE` and sends that packet on
+    itself; its test shows the RP tree delivering while the switch
+    waits (4g);
   - **the MRIB** (2026-12-15): the kernel gives the route, its next hops
     and its producer, never the producer's metric (zebra writes
     priority 20 for every route). Preference comes from a table by
@@ -417,7 +423,11 @@ sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/mroute_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/register_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/wrong_vif_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/mrib_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/deliver_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/forwarding_test.rb
 ```
+
+`forwarding_test.rb` needs `ethtool` and `tc`'s netem.
 
 On ospflab, run them under the VM's lock, as a gate:
 `~/routescope/tools/vm-lock shared "pim4r wire checks" -- sudo env ...`.
@@ -516,7 +526,7 @@ joins.
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
-| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17 |
+| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18 |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
@@ -600,3 +610,13 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   static SSM join; opened as #17. The rest of step 4 is 4g, the kernel's
   forwarding with the Register checks at the RP and delivery while the
   SPT switch waits; 4h, `pim4r capture`; 4i, the mixed-vendor tests.
+- 2026-12-15: 4f merged as f7836a3, with the owner's word. 4g: the
+  kernel's forwarding. A VIF per interface and the register VIF; an
+  entry per (S,G) as `Tree#forwarding` says, set again after each
+  change; the RP forwards a Register's packet itself after `Tree`'s
+  checks, and no entry forwards from `pimreg`; a packet on a wrong VIF
+  comes up whole and is sent on when it starts the source tree; the
+  counters keep the Keepalive Timers; `show.mfc`. Three `pim4rd`s in
+  namespaces lose and double no packet across both switches, forward
+  no Register 4.4.2 refuses, and deliver on the RP tree while a flood
+  holds the switch back; opened as #18.

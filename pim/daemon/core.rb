@@ -31,6 +31,7 @@ require 'pim/ssm'
 require 'pim/producers'
 require 'pim/daemon/config'
 require 'pim/daemon/events'
+require 'pim/daemon/deliver'
 
 module PIM
   module Daemon
@@ -40,17 +41,60 @@ module PIM
     # with what came, and it answers what the sockets must send
     # (CLAUDE.md, "Time and execution").
     #
-    # Each call answers Multicast and Tree::Unicast actions only; the
-    # rest of what Neighbors and Tree answer becomes events. The kernel's
-    # multicast forwarding is step 4g: a Forward or Decapsulate is not
-    # acted on here.
+    # Each call answers what the sockets and the kernel must do:
+    # Multicast and Tree::Unicast for the sockets; Mfc, MfcGone and
+    # Forwarded for the kernel (Kernel). The rest of what Neighbors and
+    # Tree answer becomes events.
+    #
+    # The kernel's forwarding (docs/kernel.md, "What pim4rd forwards"):
+    # - an entry per (S,G) the kernel asked about with an upcall, holding
+    #   what Tree#forwarding says, and set again after every change;
+    #   removed when Tree says none, or when no packet came for
+    #   Keepalive_Period;
+    # - a NOCACHE upcall naming a PIM interface is a packet for
+    #   Tree#receive_data, its interface named; the kernel forwards it
+    #   once its entry is set;
+    # - a packet on a wrong VIF comes up whole, a WRVIFWHOLE after its
+    #   WRONGVIF: a packet for receive_data, and forwarded from here on
+    #   the olist of the Forward Tree answers, so the first packet on the
+    #   source tree, which moves the entry, is not lost (4.2.2);
+    # - an upcall naming the register VIF is no packet for Tree
+    #   (docs/kernel.md);
+    # - a WHOLEPKT, a packet for the register tunnel, is encapsulated in
+    #   a Register, its TTL one less (4.4.1);
+    # - a Register Tree forwards (Decapsulate) goes out from here, its
+    #   inner packet on each interface, never through the kernel's
+    #   register VIF, so 4.4.2's checks hold for each Register;
+    # - every COUNT_PERIOD, an entry whose packets on its incoming VIF
+    #   went up is a packet for receive_data: the Keepalive Timer runs on
+    #   what the kernel forwarded. Packets on a wrong VIF are not.
     class Core
       ALL_PIM_ROUTERS = '224.0.0.13'
+      COUNT_PERIOD = 10
 
       # A message to send on interface to ALL-PIM-ROUTERS, from src.
       Multicast = Data.define(:interface, :message, :src) do
         def to_s = "send #{message} on #{interface} from #{src}"
       end
+
+      # The kernel's entry for (source, group): in on iif, out on olist.
+      Mfc = Data.define(:source, :group, :iif, :olist) do
+        def to_s = "(#{source},#{group}) from #{iif} on [#{olist.join(', ')}]"
+      end
+
+      # The kernel's entry for (source, group), removed.
+      MfcGone = Data.define(:source, :group) do
+        def to_s = "(#{source},#{group}) removed"
+      end
+
+      # A Register's inner packet, forwarded out of interface (4.4.2).
+      Forwarded = Data.define(:interface, :packet) do
+        def to_s = "a Register's packet out of #{interface}"
+      end
+
+      # What Core set in the kernel for an entry, and what it last read
+      # of its counters.
+      Set = Struct.new(:iif, :olist, :packets, :good, :active_at, :spt)
 
       WARN = [Neighbors::NeighborDown, Neighbors::AddressConflict, Tree::Findings, Tree::MribUnavailable].freeze
 
@@ -58,10 +102,15 @@ module PIM
 
       # mrib: anything with Mrib's lookup, KernelMrib by default; with
       # changed, it is told when the kernel's routes change. producers:
-      # KernelMrib's metric, told too.
-      def initialize(config:, clock:, mrib: nil, producers: nil, events: nil, random: Random.new)
+      # KernelMrib's metric, told too. kernel: what reads the kernel's
+      # entries, Kernel's counts and entries; none in a test that reads
+      # nothing.
+      def initialize(config:, clock:, mrib: nil, producers: nil, events: nil, random: Random.new, kernel: nil)
         @config = config
         @clock = clock
+        @kernel = kernel
+        @mfc = {}
+        @count_at = nil
         @events = events || Events.new(clock: -> { clock.wall })
         @neighbors = {}
         @producers = producers || Producers.new(Producers::DEFAULT.merge(config.producers))
@@ -126,7 +175,7 @@ module PIM
           discard ? [] : from_neighbors(interface, n.receive(message, src: src, now: t))
         when JoinPrune then handle(@tree.receive_join_prune(message, interface: interface, src: src, dst: dst, now: t))
         when Assert then handle(@tree.receive_assert(message, interface: interface, src: src, dst: dst, now: t))
-        when Register then handle(@tree.receive_register(message, src: src, dst: dst, now: t))
+        when Register then register(message, src, dst, t)
         when RegisterStop then handle(@tree.receive_register_stop(message, src: src, dst: dst, now: t))
         else []
         end
@@ -140,13 +189,40 @@ module PIM
         handle(@tree.refresh(now))
       end
 
-      def next_due = [*@neighbors.values.map(&:next_due), @tree.next_due].compact.min
+      # An upcall from the kernel: type, the VIF's interface, the
+      # packet's source and group, and for a WHOLEPKT the packet.
+      def upcall(type, interface, source, group, packet = nil)
+        t = now
+        s = Tree.addr(source)
+        g = Tree.addr(group)
+        case type
+        when :wholepkt
+          return [] unless interface == Tree::REGISTER_VIF && packet
+
+          p = Deliver.forwarded(packet) or return []
+          register = @tree.encapsulate(p)
+          register ? handle([register]) : []
+        when :nocache
+          out = interface == Tree::REGISTER_VIF ? [] : handle(@tree.receive_data(source: s, group: g, interface: interface, now: t))
+          out + sync([s, g])
+        when :wrvifwhole
+          return sync([s, g]) if interface == Tree::REGISTER_VIF || packet.nil?
+
+          acts = @tree.receive_data(source: s, group: g, interface: interface, now: t)
+          handle(acts) + sync([s, g]) + forward_whole(acts, packet)
+        when :wrongvif then sync([s, g])
+        else []
+        end
+      end
+
+      def next_due = [*@neighbors.values.map(&:next_due), @tree.next_due, (@count_at unless @mfc.empty?)].compact.min
 
       def tick
         t = now
         out = []
         @neighbors.each { |name, n| out.concat(from_neighbors(name, n.tick(t))) if n.next_due && n.next_due <= t }
         out.concat(handle(@tree.tick(t))) if @tree.next_due && @tree.next_due <= t
+        out.concat(count(t)) if @count_at && @count_at <= t && !@mfc.empty?
         out
       end
 
@@ -169,7 +245,8 @@ module PIM
         @neighbors.map do |name, n|
           { name: name, address: n.address, dr: n.dr, i_am_dr: n.i_am_dr?, dr_priority: n.dr_priority,
             genid: n.genid, neighbors: n.neighbors.size, hello_period: n.hello_period, holdtime: n.holdtime,
-            hello_in: n.hello_at && span(n.hello_at - t), point_to_point: @config.interfaces[name].point_to_point }
+            hello_in: n.hello_at && span(n.hello_at - t), point_to_point: @config.interfaces[name].point_to_point,
+            vif: @config.interfaces.keys.index(name) }
         end
       end
 
@@ -217,9 +294,122 @@ module PIM
                     .sort_by { [_1[:group], _1[:source].to_s, _1[:kind].to_s] }
       end
 
+      # Each entry Core set, beside the kernel's own: whether they agree,
+      # and the kernel's counters. An entry of the kernel's that Core did
+      # not set is listed too, unresolved ones with iif null.
+      def mfc_view
+        theirs = (@kernel&.entries || []).to_h { [[_1.source, _1.group], _1] }
+        (@mfc.keys | theirs.keys).sort.map do |key|
+          ours = @mfc[key]
+          k = theirs[key]
+          asked = ours && { iif: ours.iif, olist: ours.olist }
+          kernel = k && { iif: k.iif, olist: k.olist, packets: k.packets, bytes: k.bytes, wrong_if: k.wrong_if }
+          { source: key[0], group: key[1], asked: asked, kernel: kernel,
+            same: !asked.nil? && !kernel.nil? && asked == kernel.slice(:iif, :olist) }
+        end
+      end
+
       def configuration = @config.to_hash
 
       private
+
+      # A Register received: Tree checks it (4.4.2); its inner packet
+      # goes out of each interface of a Decapsulate, its TTL one less.
+      def register(message, src, dst, now)
+        actions = @tree.receive_register(message, src: src, dst: dst, now: now)
+        out = handle(actions)
+        actions.grep(Tree::Decapsulate).each do |d|
+          p = Deliver.forwarded(message.packet) or next
+          out.concat(d.olist.map { Forwarded.new(_1, p) })
+        end
+        out
+      end
+
+      # A packet the kernel did not forward, out of each interface of the
+      # Forward Tree answered for it, its TTL one less; into a Register
+      # for the register tunnel.
+      def forward_whole(actions, packet)
+        p = Deliver.forwarded(packet) or return []
+        actions.grep(Tree::Forward).flat_map do |f|
+          f.olist.flat_map do |i|
+            next [Forwarded.new(i, p)] unless i == Tree::REGISTER_VIF
+
+            register = @tree.encapsulate(p)
+            register ? handle([register]) : []
+          end
+        end
+      end
+
+      # The kernel's entries made to agree with Tree: each set entry, and
+      # also, a key an upcall asked about.
+      def sync(also = nil)
+        keys = @mfc.keys
+        keys |= [also] if also
+        keys.flat_map do |s, g|
+          want = @tree.forwarding(s, g)
+          have = @mfc[[s, g]]
+          if want.nil?
+            next [] unless have
+
+            @mfc.delete([s, g])
+            publish(:rpf_missing, "(#{s},#{g}): no route to #{have.spt ? s : (@tree.rp_set.rp(g) || 'an RP')}",
+                    level: :warn, data: { source: s, group: g })
+            gone(s, g)
+          else
+            spt = @tree.spt_bit(s, g)
+            if spt && !have&.spt
+              publish(:spt, "(#{s},#{g}) on the source tree, from #{want[0]}", data: { source: s, group: g, iif: want[0] })
+            end
+            same = have && [have.iif, have.olist] == want
+            have.spt = spt if have
+            next [] if same
+
+            if have
+              have.iif, have.olist = want
+            else
+              @count_at ||= now + COUNT_PERIOD
+              @mfc[[s, g]] = Set.new(want[0], want[1], 0, 0, now, spt)
+            end
+            mfc = Mfc.new(s, g, *want)
+            publish(:mfc, mfc.to_s, data: mfc.to_h)
+            [mfc]
+          end
+        end
+      end
+
+      def gone(source, group)
+        g = MfcGone.new(source, group)
+        publish(:mfc, g.to_s, data: g.to_h)
+        [g]
+      end
+
+      # The counters read: packets on an entry's incoming VIF since the
+      # last read are a packet for Tree; an entry with no packet at all
+      # for Keepalive_Period is removed, and the next packet asks again.
+      def count(t)
+        @count_at = t + COUNT_PERIOD
+        out = []
+        @mfc.to_a.each do |(s, g), e|
+          c = @kernel&.counts(s, g)
+          if c.nil?
+            # The kernel lost it: asked again by the next packet.
+            @mfc.delete([s, g])
+            next
+          end
+          good = c.packets - c.wrong_if
+          e.active_at = t if c.packets > e.packets
+          if good > e.good && e.iif != Tree::REGISTER_VIF
+            out.concat(handle(@tree.receive_data(source: s, group: g, interface: e.iif, now: t)))
+          end
+          e.packets = c.packets
+          e.good = good
+          next unless t - e.active_at >= @tree.keepalive_period && @mfc.key?([s, g])
+
+          @mfc.delete([s, g])
+          out.concat(gone(s, g))
+        end
+        out + sync
+      end
 
       def mine?(address)
         a = Tree.addr(address)
@@ -297,7 +487,7 @@ module PIM
           when Tree::Unicast then [a]
           else []
           end
-        end
+        end + sync
       end
 
       KIND = {

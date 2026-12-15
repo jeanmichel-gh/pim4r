@@ -23,6 +23,7 @@
 require 'json'
 require 'io/wait'
 require 'pim4r'
+require 'pim/daemon/deliver'
 
 # The router's side of the kernel tests: a PIM::Mroute in this
 # namespace, driven by JSON lines on stdin, one answer per line on
@@ -38,6 +39,10 @@ require 'pim4r'
 #   {"do":"assert","on":true}              MRT_ASSERT
 #   {"do":"pim_listen"}                    a raw protocol 103 socket
 #   {"do":"pim_read","seconds":1}          the PIM messages it read
+#   {"do":"deliver","ifname":"rb","packet":HEX}
+#                                          an IP packet, its header as given,
+#                                          out of ifname, as pim4rd sends a
+#                                          decapsulated one
 $stdout.sync = true
 m = nil
 pim = nil
@@ -98,6 +103,9 @@ answer = lambda do |c|
                null: msg.respond_to?(:null?) ? msg.null? : nil }
     end
     { pim: got }
+  when 'deliver'
+    PIM::Daemon::Deliver.new.send_on(c['ifname'], [c['packet']].pack('H*'))
+    {}
   when 'init_again'
     begin
       PIM::Mroute.new(table: c['table']).start

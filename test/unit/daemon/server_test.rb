@@ -70,13 +70,13 @@ class DaemonServer_Test < Test::Unit::TestCase
     held&.close
   end
 
-  # Without root the first raw socket is refused: pim4rd says which, and
-  # lets go of the lock and the API's socket.
+  # Without root the multicast routing socket, the first, is refused:
+  # pim4rd says which, and lets go of the lock and the API's socket.
   def test_without_root_the_socket_is_refused
     omit 'as root the sockets open' if Process.uid.zero?
     status, _, err = run_server(%w[-f FILE -s @pim4rd-unit-server])
     assert_equal 1, status
-    assert_match(/pim4rd: .*interface eth1: Operation not permitted/, err)
+    assert_match(/pim4rd: .*multicast routing: Operation not permitted/, err)
     assert_nothing_raised { UNIXServer.new(Server::LOCK).close }
     assert_nothing_raised { UNIXServer.new("\0pim4rd-unit-server").close }
   end
