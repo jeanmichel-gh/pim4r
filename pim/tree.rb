@@ -918,6 +918,14 @@ module PIM
       @mrib.lookup(address)&.next_hop
     end
 
+    # RPF_neighbor(A) as an address, nil without one: the neighbor
+    # RFC 5059 3.1.3 asks a Bootstrap to come from, NBR(RPF_interface(A),
+    # MRIB.next_hop(A)).
+    def rpf_neighbor_of(address)
+      interface = rpf_interface(address) or return nil
+      rpf_neighbor(interface, address)&.address&.to_s
+    end
+
     # NBR(I, A) (4.1.6): the primary address of the PIM neighbor on I
     # with address A, or nil.
     def nbr(interface, address)

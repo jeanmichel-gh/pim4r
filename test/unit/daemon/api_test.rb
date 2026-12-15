@@ -60,10 +60,10 @@ class DaemonApi_Test < Test::Unit::TestCase
   def test_api_info_for_routescopes_contract
     r = call('api.info')['result']
     assert_equal PIM::VERSION, r['version']
-    assert_equal %w[api.info events.subscribe events.unsubscribe show.configuration show.interfaces show.mfc
+    assert_equal %w[api.info events.subscribe events.unsubscribe show.bsr show.configuration show.interfaces show.mfc
                     show.mroutes show.neighbors show.rp show.rpf], r['methods']
-    assert_equal %w[neighbor dr join_prune mroute register assert mrib_unavailable finding mfc spt rpf_missing overflow],
-                 r['event_kinds']
+    assert_equal %w[neighbor dr join_prune mroute register assert mrib_unavailable finding mfc spt rpf_missing bsr rp
+                    overflow], r['event_kinds']
   end
 
   def test_the_shows
@@ -76,6 +76,9 @@ class DaemonApi_Test < Test::Unit::TestCase
     assert_equal [['star_g', '239.1.1.1']], call('show.mroutes')['result'].map { _1.values_at('kind', 'group') }
     assert_equal [], call('show.mroutes', 'group' => '239.9.9.9')['result']
     assert_equal '10.0.12.1', call('show.configuration')['result'].dig('interfaces', 'eth1', 'address')
+    assert_equal({ 'state' => 'accept_any', 'bsr' => nil, 'priority' => nil, 'i_am_bsr' => false, 'bootstrap_timer' => nil,
+                   'candidate_bsr' => nil, 'candidate_rp' => nil, 'c_rp_set' => [], 'fragments' => 0, 'dropped' => {} },
+                 call('show.bsr')['result'])
   end
 
   # show.mfc, one group's entries or all of them.
