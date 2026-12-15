@@ -111,6 +111,30 @@ class DaemonConfig_Test < Test::Unit::TestCase
     refused({ 'producers' => { 89 => { 'kind' => 'ospfd' } } }, /socket is needed/)
   end
 
+  # RFC 5059's defaults: a C-BSR at priority 64 with a hash mask length
+  # of 30; a C-RP for 224.0.0.0/4 at priority 192, holdtime 150.
+  def test_candidates_and_their_defaults
+    c = config('addresses' => ['10.255.0.1'], 'candidate_bsr' => { 'address' => '10.255.0.1' },
+               'candidate_rp' => { 'address' => '10.0.12.1' })
+    assert_equal({ address: '10.255.0.1', priority: 64, hash_mask_len: 30 }, c.candidate_bsr)
+    assert_equal({ address: '10.0.12.1', groups: ['224.0.0.0/4'], priority: 192, holdtime: 150 }, c.candidate_rp)
+    assert_equal c.candidate_rp, c.to_hash[:candidate_rp]
+    assert_nil config.candidate_bsr
+    assert_nil config.candidate_rp
+  end
+
+  def test_candidates_are_checked
+    refused({ 'candidate_bsr' => { 'address' => '10.9.9.9' } }, "candidate_bsr: 10.9.9.9 is not one of this router's addresses")
+    refused({ 'candidate_rp' => { 'address' => '10.9.9.9' } }, "candidate_rp: 10.9.9.9 is not one of this router's addresses")
+    refused({ 'candidate_bsr' => { 'priority' => 1 } }, /address is needed/)
+    refused({ 'candidate_bsr' => { 'address' => '10.0.12.1', 'hash_mask_len' => 33 } }, /hash_mask_len 33/)
+    refused({ 'candidate_bsr' => { 'address' => '10.0.12.1', 'zone' => 1 } }, /zone/)
+    refused({ 'candidate_rp' => { 'address' => '10.0.12.1', 'groups' => ['10.0.0.0/8'] } }, /not multicast/)
+    refused({ 'candidate_rp' => { 'address' => '10.0.12.1', 'groups' => [] } }, 'candidate_rp: groups is empty')
+    refused({ 'candidate_rp' => { 'address' => '10.0.12.1', 'holdtime' => 0 } }, /holdtime 0/)
+    refused({ 'candidate_rp' => { 'address' => '10.0.12.1', 'priority' => 256 } }, /priority 256/)
+  end
+
   def test_a_file_that_is_not_yaml_or_not_there
     assert_raise(Config::Error) { Config.load('/nonexistent/r.yml') }
     Dir.mktmpdir do |d|

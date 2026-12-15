@@ -68,8 +68,13 @@ module PIM
       # - spt: an (S,G) moved to the source tree, its SPT bit set;
       # - rpf_missing: an entry removed, since no route leads to S or
       #   RP(G).
+      # - bsr: the BSR machine moved or follows another BSR, or a
+      #   Bootstrap or C-RP-Adv was dropped (Core::QUIET's reasons are
+      #   only counted);
+      # - rp: a group range's RP added, changed, removed or expired, from
+      #   the BSR.
       # pim4r-sim will pass its own; overflow is always among them.
-      KINDS = %i[neighbor dr join_prune mroute register assert mrib_unavailable finding mfc spt rpf_missing
+      KINDS = %i[neighbor dr join_prune mroute register assert mrib_unavailable finding mfc spt rpf_missing bsr rp
                  overflow].freeze
       BACKLOG = 2000
       MAX_QUEUE = 10_000

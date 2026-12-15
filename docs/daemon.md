@@ -52,6 +52,8 @@ interfaces:
 addresses: [10.255.0.1]
 static_rps:
   - { group: 239.0.0.0/8, rp: 10.255.0.1 }
+candidate_bsr: { address: 10.255.0.1, priority: 64 }
+candidate_rp: { address: 10.255.0.1, groups: [239.0.0.0/8] }
 static_joins:
   - { interface: eth2, group: 232.1.1.1, source: 10.0.99.50 }
   - { interface: eth2, group: 239.1.1.1 }
@@ -66,6 +68,13 @@ source.
 `addresses` are the router's other addresses, a loopback's for
 example. `show.rp`'s `i_am_rp` and the RP's checks read them.
 
+`candidate_bsr` and `candidate_rp` make the router a candidate BSR and
+a candidate RP (RFC 5059). Each names one of the router's addresses.
+The defaults are RFC 5059's: a BSR priority of 64 and a hash mask
+length of 30; an RP for 224.0.0.0/4 with priority 192 and holdtime
+150 s. Every router reads the BSR's Bootstraps, a candidate or not
+(`docs/bsr.md`).
+
 ## What it reads and sends
 
 Each PIM interface has a raw socket of protocol 103. That socket is:
@@ -77,7 +86,7 @@ It reads the PIM packets that arrive on that interface, unicast ones
 included, and nothing from the other interfaces.
 
 One more raw socket, bound to no interface, sends the unicast
-Registers and Register-Stops. It names their source with `IP_PKTINFO`,
+Registers, Register-Stops and C-RP-Advs. It names their source with `IP_PKTINFO`,
 so a Register-Stop leaves from the RP's address. The kernel gives this
 socket a copy of every PIM packet too, and pim4rd drops those copies.
 
@@ -140,20 +149,23 @@ Unix socket. bgp4rd, isisd and ldp4rd answer in the same form.
 | `api.info` | the version, the methods and the event kinds, for routescope's contract |
 | `show.neighbors` | each neighbor, by interface: its GenID, DR priority, holdtime, LAN Prune Delay and secondary addresses; `interface=` for one interface |
 | `show.interfaces` | each PIM interface: its address, DR, GenID, Hello timer and VIF number |
-| `show.rp` | the static RP mappings, and whether this router is the RP |
+| `show.rp` | the RP mappings, `static` or from the `bsr` with `expires_in`, and whether this router is the RP |
+| `show.bsr` | the BSR followed, its priority and the machine's state; our candidacies; at the BSR, its C-RP-Set; the Bootstraps dropped, by reason |
 | `show.rpf` | for each source and RP in use, or `address=`: the route, the RPF interface and neighbor, the preference and the metric; `unavailable` says why one is missing |
 | `show.mroutes` | each (\*,G), (S,G) and (S,G,rpt): upstream state and timers, downstream interfaces, Asserts, the Register state, the olist; `group=` for one group |
 | `show.mfc` | each kernel entry pim4rd set, `asked`, beside the kernel's own, `kernel`, with its counters; `same` when they agree; an entry of the kernel's alone has `asked` null, an unresolved one `iif` null; `group=` for one group |
 | `show.configuration` | the file as pim4rd read it, defaults included |
 | `events.subscribe` | a stream of events: `kinds=`, `since=` |
 
-Times are seconds from now. Later steps add `show.bsr` (step 5),
-`config.*` and `clear.mroutes`.
+Times are seconds from now. Later steps add `config.*` and
+`clear.mroutes`.
 
 The event kinds are `neighbor`, `dr`, `join_prune`, `mroute`,
 `register`, `assert`, `mrib_unavailable`, `finding`, `mfc` (an entry
 set or removed), `spt` (an (S,G) on the source tree), `rpf_missing`
-(an entry removed, no route) and `overflow`.
+(an entry removed, no route), `bsr` (the BSR machine moved, a new BSR,
+or a Bootstrap or C-RP-Adv dropped), `rp` (an RP from the BSR added,
+changed, removed or expired) and `overflow`.
 Each event has bgp4rd's shape: `seq`, `time`, `level`, `kind`, `peer`,
 `message` and `data`. pim4rd logs each one too.
 
@@ -277,6 +289,10 @@ each one line on the socket:
   the program's refusals.
 - `test/functional/programs_test.rb`: the API on its socket with the
   Runner's thread, `pim4r-cli`, and the event stream.
+- `test/kernel/bsr_test.rb`: three pim4rds in network namespaces, as
+  root, with no static RP. Each learns the RP from the BSR's
+  Bootstraps, and a source's packets reach the receiver. The RP stops,
+  and its mapping leaves the BSR and the last-hop router in under 2 s.
 - `test/interop/daemon_test.rb`: `exe/pim4rd` itself against FRR's
   pimd, as root. Both sides become neighbors and elect the same DR.
   FRR forgets pim4rd at once on its goodbye. A static SSM join reaches

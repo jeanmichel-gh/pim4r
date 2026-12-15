@@ -36,6 +36,7 @@ module PIM
           pim4r-cli show.neighbors                   each PIM neighbor: interface, uptime, holdtime left, DR priority, GenID
           pim4r-cli show.interfaces                  each interface: address, DR, neighbors, Hello timers, VIF
           pim4r-cli show.rp                          each group range, its RP, where it came from, and whether we are it
+          pim4r-cli show.bsr                         the BSR, our candidacies, the C-RP-Set at the BSR, Bootstraps dropped
           pim4r-cli show.rpf address=10.0.99.50      the RPF interface and neighbor, preference and metric, for an address,
                                                      or for every source and RP in use
           pim4r-cli show.mroutes group=239.1.1.1     each (*,G), (S,G) and (S,G,rpt): its machines, olist, SPT bit, timers

@@ -27,6 +27,7 @@ require 'pim/neighbors'
 require 'pim/tree'
 require 'pim/validation'
 require 'pim/rp_set'
+require 'pim/bsr'
 require 'pim/ssm'
 require 'pim/producers'
 require 'pim/daemon/config'
@@ -74,6 +75,13 @@ module PIM
     #   its first packet on the source tree, Core sets an entry that goes
     #   nowhere and deletes it, which lets the kernel go: the next packet
     #   makes a NOCACHE (docs/kernel.md, "A packet nobody wanted yet").
+    #
+    # The BSR (docs/bsr.md, "In pim4rd"): one PIM::Bsr writes the BSR's
+    # mappings into the RpSet Tree reads, beside the static ones. Its
+    # Bootstraps go out on every interface with neighbors, each from that
+    # interface's address, a Hello first where one is due; its C-RP-Adv
+    # goes unicast from the C-RP's address. A change to the RP-Set runs
+    # Tree again, so Joins and Registers move to the new RP.
     class Core
       ALL_PIM_ROUTERS = '224.0.0.13'
       COUNT_PERIOD = 10
@@ -105,7 +113,12 @@ module PIM
 
       WARN = [Neighbors::NeighborDown, Neighbors::AddressConflict, Tree::Findings, Tree::MribUnavailable].freeze
 
-      attr_reader :config, :tree, :neighbors, :events, :clock, :mrib, :producers
+      # A Bootstrap dropped for these reasons is counted, not published:
+      # each comes every BS_Period on a LAN with two routers on the path
+      # to the BSR, or with two candidate BSRs.
+      QUIET = %i[not_rpf non_preferred].freeze
+
+      attr_reader :config, :tree, :neighbors, :events, :clock, :mrib, :producers, :bsr
 
       # mrib: anything with Mrib's lookup, KernelMrib by default; with
       # changed, it is told when the kernel's routes change. producers:
@@ -138,6 +151,10 @@ module PIM
           @neighbors[name] = n
           @tree.add_interface(n, point_to_point: i.point_to_point)
         end
+        @bsr = Bsr.new(rp_set: rps, candidate: config.candidate_bsr, c_rp: config.candidate_rp, random: random,
+                       neighbor: ->(i, a) { @neighbors[i]&.neighbor?(a) || false },
+                       rpf_neighbor: ->(a) { @tree.rpf_neighbor_of(a) }, addresses: own)
+        @bsr_dropped = Hash.new(0)
       end
 
       def now = @clock.now
@@ -147,14 +164,18 @@ module PIM
         t = now
         out = @neighbors.flat_map { |name, n| from_neighbors(name, n.start(t)) }
         @config.static_joins.each { |j| @tree.local_include(j[:interface], j[:group], *j[:source]) }
-        out + handle(@tree.refresh(t))
+        out + from_bsr(@bsr.start(t)) + handle(@tree.refresh(t))
       end
 
-      # A Hello with Holdtime 0 on each interface (4.3.1), so neighbors
-      # forget this router at once.
+      # The C-RP's advertisement with holdtime 0, and an elected BSR's
+      # last Bootstrap at priority 0 (RFC 5059 3.2, 3.3); then a Hello
+      # with Holdtime 0 on each interface (4.3.1), so neighbors forget
+      # this router at once. Nothing else moves: no Join follows the
+      # RP-Set's change.
       def stop
         t = now
-        @neighbors.flat_map { |name, n| from_neighbors(name, n.stop(t)) }
+        sends = from_bsr(@bsr.shutdown(t), refresh: false)
+        sends + @neighbors.flat_map { |name, n| from_neighbors(name, n.stop(t)) }
       end
 
       # An IPv4 packet of protocol 103, its header included, received on
@@ -178,10 +199,19 @@ module PIM
         # Tree checks what it reads; the Core checks a Hello, and a
         # message no machine reads (PIM-DM's, or a type too short).
         when Hello, Message::Unknown
-          findings = Validation.check(message, src: src, dst: dst, neighbor: n.neighbor?(src))
-          discard = Validation.discard?(findings, @config.policy) || message.is_a?(Message::Unknown)
-          publish_action(Tree::Findings.new(interface, src, findings, discard), interface) unless findings.empty?
-          discard ? [] : from_neighbors(interface, n.receive(message, src: src, now: t))
+          return [] if discard?(message, interface, src, dst)
+
+          from_neighbors(interface, n.receive(message, src: src, now: t))
+        # Our own Bootstrap, forwarded back to us (RFC 5059 3.4), is no
+        # news.
+        when Bootstrap
+          return [] if mine?(message.bsr) || discard?(message, interface, src, dst)
+
+          from_bsr(@bsr.receive(message, src: src, dst: dst, interface: interface, now: t))
+        when CandidateRpAdv
+          return [] if discard?(message, interface, src, dst)
+
+          from_bsr(@bsr.receive_c_rp_adv(message, now: t, from: src))
         when JoinPrune then handle(@tree.receive_join_prune(message, interface: interface, src: src, dst: dst, now: t))
         when Assert then handle(@tree.receive_assert(message, interface: interface, src: src, dst: dst, now: t))
         when Register then register(message, src, dst, t)
@@ -225,13 +255,16 @@ module PIM
         end
       end
 
-      def next_due = [*@neighbors.values.map(&:next_due), @tree.next_due, (@count_at unless @mfc.empty?)].compact.min
+      def next_due
+        [*@neighbors.values.map(&:next_due), @tree.next_due, @bsr.next_due, (@count_at unless @mfc.empty?)].compact.min
+      end
 
       def tick
         t = now
         out = []
         @neighbors.each { |name, n| out.concat(from_neighbors(name, n.tick(t))) if n.next_due && n.next_due <= t }
         out.concat(handle(@tree.tick(t))) if @tree.next_due && @tree.next_due <= t
+        out.concat(from_bsr(@bsr.tick(t))) if @bsr.next_due && @bsr.next_due <= t
         out.concat(count(t)) if @count_at && @count_at <= t && !@mfc.empty?
         out
       end
@@ -261,10 +294,26 @@ module PIM
       end
 
       def rp_view
+        t = now
+        gets = @bsr.expiries.to_h { [[_1[:group], _1[:rp]], _1[:expires]] }
         @tree.rp_set.mappings.map do |m|
-          { group: "#{m.group}/#{m.group.prefix}", rp: m.rp, priority: m.priority, origin: m.origin,
-            i_am_rp: mine?(m.rp) }
+          g = "#{m.group}/#{m.group.prefix}"
+          { group: g, rp: m.rp, priority: m.priority, origin: m.origin, i_am_rp: mine?(m.rp),
+            expires_in: at(gets[[g, m.rp]], t) }.compact
         end
+      end
+
+      # The BSR this router follows and its machine's state, our
+      # candidacies, the BSR's C-RP-Set when we are it, and the
+      # Bootstraps dropped, by reason.
+      def bsr_view
+        t = now
+        c_rp = @bsr.c_rp_config
+        { state: @bsr.state, bsr: @bsr.bsr, priority: @bsr.bsr_priority, i_am_bsr: @bsr.elected?,
+          bootstrap_timer: at(@bsr.bootstrap_timer, t), candidate_bsr: @bsr.candidacy,
+          candidate_rp: c_rp&.merge(advertisement_in: at(@bsr.c_rp_timer, t)),
+          c_rp_set: @bsr.c_rp_set.map { |r| r.except(:expires).merge(expires_in: at(r[:expires], t)) },
+          fragments: @bsr.stored.size, dropped: @bsr_dropped.dup }
       end
 
       # The RPF of address, or of every source and RP in use: the route,
@@ -446,6 +495,48 @@ module PIM
         @neighbors.values.any? { _1.address == a || _1.secondary.include?(a) } || @config.addresses.include?(a)
       end
 
+      def own
+        @config.interfaces.values.flat_map { [_1.address, *_1.secondary] } + @config.addresses
+      end
+
+      # Validation's findings on a message, published; whether the policy
+      # discards it. A message no machine reads is always discarded.
+      def discard?(message, interface, src, dst)
+        findings = Validation.check(message, src: src, dst: dst, neighbor: @neighbors[interface].neighbor?(src))
+        discard = Validation.discard?(findings, @config.policy) || message.is_a?(Message::Unknown)
+        publish_action(Tree::Findings.new(interface, src, findings, discard), interface) unless findings.empty?
+        discard
+      end
+
+      # What Bsr answered: Bootstraps on every interface with neighbors,
+      # or on the one named, each after a Hello that is due; a C-RP-Adv
+      # unicast from the C-RP's address; the rest as events. A changed
+      # RP-Set runs Tree again unless refresh is false.
+      def from_bsr(actions, refresh: true)
+        t = now
+        changed = false
+        out = actions.flat_map do |a|
+          case a
+          when Bsr::Flood
+            names = a.interface ? [a.interface] : @neighbors.select { |_, n| n.neighbors.any? }.keys
+            names.flat_map do |name|
+              n = @neighbors.fetch(name)
+              n.hello_first(t).map { Multicast.new(name, _1.message, _1.src) } + [Multicast.new(name, a.bootstrap, n.address)]
+            end
+          when Bsr::Unicast then [Tree::Unicast.new(a.message, a.to, @config.candidate_rp.fetch(:address))]
+          when Bsr::Dropped
+            @bsr_dropped[a.reason] += 1
+            publish_action(a) unless QUIET.include?(a.reason)
+            []
+          else
+            changed ||= a.is_a?(Bsr::RpChange)
+            publish_action(a)
+            []
+          end
+        end
+        changed && refresh ? out + handle(@tree.refresh(t)) : out
+      end
+
       def span(seconds) = seconds.round(1)
 
       def at(time, now) = time && span(time - now)
@@ -501,7 +592,17 @@ module PIM
           end
         end
         out.concat(handle(@tree.neighbors_changed(interface, news, now: now))) unless news.empty?
-        out
+        out.concat(prime(interface, news))
+      end
+
+      # A new neighbor, or one restarted, gets the last Bootstrap from the
+      # DR, or from the router that was DR before it came (RFC 5059 3.5).
+      def prime(interface, news)
+        return [] unless news.any? { _1.is_a?(Neighbors::NeighborUp) || _1.is_a?(Neighbors::NeighborRestart) }
+
+        n = @neighbors.fetch(interface)
+        was_dr = news.any? { _1.is_a?(Neighbors::DrChange) && Tree.addr(_1.from) == n.address }
+        from_bsr(@bsr.new_neighbor(interface, dr: n.i_am_dr? || was_dr))
       end
 
       # What Tree answered: its sends, and the rest as events. A Hello
@@ -525,7 +626,7 @@ module PIM
         Neighbors::NeighborRestart => :neighbor, Neighbors::AddressConflict => :neighbor,
         Neighbors::DrChange => :dr, Tree::UpstreamChange => :mroute, Tree::DownstreamChange => :mroute,
         Tree::RegisterChange => :register, Tree::AssertChange => :assert, Tree::MribUnavailable => :mrib_unavailable,
-        Tree::Findings => :finding
+        Tree::Findings => :finding, Bsr::Change => :bsr, Bsr::Dropped => :bsr, Bsr::RpChange => :rp
       }.freeze
 
       SENT = { JoinPrune => :join_prune, Assert => :assert, Register => :register, RegisterStop => :register }.freeze

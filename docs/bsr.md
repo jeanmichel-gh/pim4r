@@ -19,7 +19,7 @@ time and answers what to send:
 - `Dropped`: a message not taken, and why.
 
 The RP-Set goes into the `RpSet` `Tree` reads, as mappings of origin
-`:bsr`. Step 5b wires it into `pim4rd`.
+`:bsr`. Step 5b wires it into `pim4rd` ("In pim4rd", below).
 
 ## On receipt
 
@@ -111,9 +111,50 @@ which, and sends it after its triggered Hello.
 Section 5's formula, 5 to 23 s, with no random draw in it. The only
 random draws in `Bsr` are the C-RP's backoff and the fragment tag.
 
+## In pim4rd
+
+Step 5b. Every pim4rd has one `Bsr`, a candidate or not. Its file's
+`candidate_bsr` and `candidate_rp` make it one (`docs/daemon.md`).
+- **The RP-Set.** The BSR's mappings go into the `RpSet` that `Tree`
+  reads, of origin `bsr`, beside the static ones. RP(G) chooses among
+  both by 7761 4.7's rules alone: the longest range, then priority,
+  then the hash.
+- **Tree runs on a change.** When a mapping is added, changed, removed
+  or expires, `Tree` runs again: a (\*,G) Join and a DR's Registers
+  move to the new RP, or stop with none.
+- **Sending.** A Bootstrap goes on every interface with PIM neighbors,
+  from that interface's address. A Hello due there goes first. A
+  C-RP-Adv goes unicast from the C-RP's address, by the socket that
+  sends Registers.
+- **Receiving.** A Bootstrap or C-RP-Adv is checked by `Validation`
+  first, as a Hello is. A Bootstrap whose BSR is this router is its own,
+  sent back on the LAN by a neighbor (3.4): it is dropped without an
+  event.
+- **RPF_neighbor(BSR)** is `Tree#rpf_neighbor_of`: NBR(RPF_interface,
+  MRIB.next_hop), so a BSR on the LAN itself is its own RPF neighbor.
+- **Drops.** A Bootstrap dropped as `not_rpf` or `non_preferred` is
+  counted in `show.bsr`, not published: on a LAN with two routers on the
+  way to the BSR, or with two candidates, one comes every BS_Period.
+  Other drops are `bsr` events.
+- **A new neighbor.** A new or restarted neighbor gets the last
+  Bootstrap, after the Hello. It comes from the DR, or from the router
+  that was DR before the new one came (3.5).
+- **Stopping.** pim4rd's stop sends the C-RP-Adv with holdtime 0 and an
+  elected BSR's last Bootstrap first, then the Hellos with holdtime 0.
+  No Join follows the change.
+
 ## Tests
 
 `test/unit/bsr_test.rb` holds each rule above. It also stores FRR
 10.7.1's Bootstraps from `test/fixtures/frr-pim.pcap`: its BSR at
 priority 10, with 239.2.0.0/16 to 10.99.0.12. `test/unit/rp_set_test.rb`
 holds the hash with a BSR's mask.
+
+For 5b:
+- `test/unit/daemon/core_bsr_test.rb`: Cores on one LAN, on a manual
+  clock. They cover the election and the RP learned, the Join moving to
+  it, a graceful stop, priming a new router, a C-RP away from the BSR,
+  a BSR on the LAN, and the drops.
+- `test/kernel/bsr_test.rb`: three pim4rds in network namespaces. On
+  ospflab the RP left the BSR and the last-hop router 0.24 s after the
+  RP stopped, in both runs; the test allows 2 s.

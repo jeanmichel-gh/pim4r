@@ -165,6 +165,14 @@ module PIM
     def c_rp? = !@c_rp.nil?
     def elected? = @state == ELECTED
 
+    # For show: the candidacy and the C-RP as configured, with their
+    # defaults; the Bootstrap Timer's and the C-RP Advertisement Timer's
+    # clock times, nil when stopped.
+    def candidacy = @candidate&.dup
+    def c_rp_config = @c_rp&.dup
+    def bootstrap_timer = @bst
+    def c_rp_timer = @crpt
+
     # The last BSM, as its fragments: to prime a neighbor, and for show.
     def stored = @stored.dup
 

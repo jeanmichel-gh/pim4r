@@ -24,6 +24,7 @@ require 'yaml'
 require 'ipaddr'
 require 'pim/neighbors'
 require 'pim/tree'
+require 'pim/bsr'
 require 'pim/validation'
 require 'pim/kernel_mrib'
 require 'pim/producers'
@@ -49,6 +50,10 @@ module PIM
     #                                  # loopback's, which RP(G) may name
     #   static_rps:                    # group range to RP (4.7)
     #     - { group: 224.0.0.0/4, rp: 10.255.0.1, priority: 0 }
+    #   candidate_bsr:                 # a candidate BSR (RFC 5059 3.1)
+    #     { address: 10.255.0.1, priority: 64, hash_mask_len: 30 }
+    #   candidate_rp:                  # a candidate RP (RFC 5059 3.2)
+    #     { address: 10.255.0.1, groups: [224.0.0.0/4], priority: 192, holdtime: 150 }
     #   ssm: [232.0.0.0/8]             # the SSM range (4.8)
     #   static_joins:                  # local members, until IGMP
     #     - { interface: eth2, group: 232.1.1.1, source: 10.0.99.50 }
@@ -70,12 +75,15 @@ module PIM
     class Config
       class Error < StandardError; end
 
-      TOP = %w[socket interfaces addresses static_rps ssm static_joins spt_switch join_prune_period
+      TOP = %w[socket interfaces addresses static_rps candidate_bsr candidate_rp ssm static_joins spt_switch
+               join_prune_period
                keepalive_period register_suppression_time register_probe_time assert_time
                assert_override_interval policy preferences producers].freeze
       INTERFACE = %w[address dr_priority hello_period holdtime propagation_delay override_interval point_to_point
                      secondary].freeze
       RP = %w[group rp priority].freeze
+      CANDIDATE_BSR = %w[address priority hash_mask_len].freeze
+      CANDIDATE_RP = %w[address groups priority holdtime].freeze
       JOIN = %w[interface group source].freeze
       PRODUCER = %w[kind socket].freeze
       KINDS = %w[ospfd isisd].freeze
@@ -84,7 +92,8 @@ module PIM
       Interface = Data.define(:name, :address, :dr_priority, :hello_period, :holdtime, :propagation_delay,
                               :override_interval, :point_to_point, :secondary)
 
-      attr_reader :socket, :interfaces, :addresses, :static_rps, :ssm, :static_joins, :spt_switch,
+      attr_reader :socket, :interfaces, :addresses, :static_rps, :candidate_bsr, :candidate_rp, :ssm, :static_joins,
+                  :spt_switch,
                   :join_prune_period, :keepalive_period, :register_suppression_time, :register_probe_time,
                   :assert_time, :assert_override_interval, :policy, :preferences, :producers
 
@@ -108,6 +117,8 @@ module PIM
         @interfaces = parse_interfaces(h['interfaces'] || raise(Error, 'interfaces is needed'))
         @addresses = list(h, 'addresses').map { address(_1, 'addresses') }
         @static_rps = list(h, 'static_rps').map { parse_rp(_1) }
+        @candidate_bsr = h['candidate_bsr'] && parse_candidate_bsr(h['candidate_bsr'])
+        @candidate_rp = h['candidate_rp'] && parse_candidate_rp(h['candidate_rp'])
         @ssm = h.key?('ssm') ? list(h, 'ssm').map { prefix(_1, 'ssm') } : nil
         @static_joins = list(h, 'static_joins').map { parse_join(_1) }
         @spt_switch = choice(h, 'spt_switch', Tree::SPT_SWITCH.map(&:to_s))
@@ -132,7 +143,7 @@ module PIM
 
       def to_hash
         { socket: @socket, interfaces: @interfaces.transform_values(&:to_h), addresses: @addresses,
-          static_rps: @static_rps, ssm: @ssm, static_joins: @static_joins, spt_switch: @spt_switch, policy: @policy,
+          static_rps: @static_rps, candidate_bsr: @candidate_bsr, candidate_rp: @candidate_rp, ssm: @ssm, static_joins: @static_joins, spt_switch: @spt_switch, policy: @policy,
           join_prune_period: @join_prune_period, keepalive_period: @keepalive_period,
           register_suppression_time: @register_suppression_time, register_probe_time: @register_probe_time,
           assert_time: @assert_time, assert_override_interval: @assert_override_interval,
@@ -150,6 +161,11 @@ module PIM
           raise Error, 'register_probe_time must be under half the register_suppression_time (4.11)'
         end
 
+        [['candidate_bsr', @candidate_bsr], ['candidate_rp', @candidate_rp]].each do |key, c|
+          next if c.nil? || own.include?(c[:address])
+
+          raise Error, "#{key}: #{c[:address]} is not one of this router's addresses"
+        end
         @static_joins.each do |j|
           next if @interfaces.key?(j[:interface])
 
@@ -190,6 +206,34 @@ module PIM
         { group: group(m['group'] || raise(Error, 'static_rps: group is needed'), 'static_rps'),
           rp: address(m['rp'] || raise(Error, 'static_rps: rp is needed'), 'static_rps rp'),
           priority: number(m, 'priority', 0, 0, 255, 'static_rps') }
+      end
+
+      # RFC 5059's defaults: priority 64 (3.1) and a hash mask length of
+      # 30 (4.1) for a C-BSR.
+      def parse_candidate_bsr(value)
+        m = mapping(value, 'candidate_bsr', CANDIDATE_BSR)
+        { address: address(m['address'] || raise(Error, 'candidate_bsr: address is needed'), 'candidate_bsr address'),
+          priority: number(m, 'priority', Bsr::BSR_PRIORITY, 0, 255, 'candidate_bsr'),
+          hash_mask_len: number(m, 'hash_mask_len', Bsr::HASH_MASK_LEN.fetch(Socket::AF_INET), 0, 32, 'candidate_bsr') }
+      end
+
+      # RFC 5059's defaults: every group, 224.0.0.0/4; priority 192 and
+      # holdtime 150 (3.2, 4.2). Holdtime 0 is a withdrawal, never one
+      # to configure.
+      def parse_candidate_rp(value)
+        m = mapping(value, 'candidate_rp', CANDIDATE_RP)
+        groups = m.key?('groups') ? Array(m['groups']).map { group(_1, 'candidate_rp groups') } : ['224.0.0.0/4']
+        raise Error, 'candidate_rp: groups is empty' if groups.empty?
+
+        { address: address(m['address'] || raise(Error, 'candidate_rp: address is needed'), 'candidate_rp address'),
+          groups: groups, priority: number(m, 'priority', Bsr::C_RP_PRIORITY, 0, 255, 'candidate_rp'),
+          holdtime: number(m, 'holdtime', Bsr::C_RP_HOLDTIME, 1, 0xffff, 'candidate_rp') }
+      end
+
+      # This router's addresses: its interfaces', their secondaries, and
+      # addresses.
+      def own
+        @interfaces.values.flat_map { [_1.address, *_1.secondary] } + @addresses
       end
 
       def parse_join(value)
