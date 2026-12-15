@@ -65,6 +65,13 @@ refreshes the RP-Set, and the BSR is forgotten.
 
 - **The C-RP-Set** (3.3). An elected BSR takes each C-RP-Adv's ranges,
   with no groups taken as 224/4. Holdtime 0 removes a mapping at once.
+- **Holdtime 0 with no groups** withdraws every range of that RP. It is
+  how FRR 10.5.1 and 10.7.1 withdraw a C-RP: Prefix Count 0, priority
+  255, holdtime 0, then eight zero octets that the count leaves out.
+  RFC 5059 4.2 says a C-RP MUST NOT send a Prefix Count of 0, and
+  `Validation` records `crp_no_prefix` and `bad_length`. No groups is
+  every group, and 3.2 says the BSR then "immediately time[s] out the
+  C-RP". The owner chose this reading on 2026-12-15.
 - **Withdrawn RPs.** One removed by holdtime 0, or by its CGET, is sent
   with holdtime 0 for BS_Timeout. So a range with no RP left still
   reaches every router, as 4.1.1 asks.

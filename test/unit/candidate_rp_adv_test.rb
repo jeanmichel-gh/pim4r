@@ -49,6 +49,17 @@ class CandidateRpAdv_Test < Test::Unit::TestCase
     assert_equal lie.encode, back.encode
   end
 
+  # FRR 10.5.1's and 10.7.1's withdrawal, captured in step 5c's wire
+  # check: Prefix Count 0, priority 255, holdtime 0, then eight zero
+  # octets, an Encoded-Group the count leaves out.
+  FRR_WITHDRAWAL = '2800bffe00ff000001000a000c020000000000000000'
+
+  def test_frrs_withdrawal
+    m = Message.new([FRR_WITHDRAWAL].pack('H*'))
+    assert_equal [0, 255, 0, '10.0.12.2', []], [m.prefix_count, m.priority, m.holdtime, m.rp.to_s, m.groups]
+    assert_equal 8, m.trailer.bytesize
+  end
+
   # Prefix Count is 8 bits. Given, it is sent as given.
   def test_a_prefix_count_that_does_not_fit_raises
     groups = (1..256).map { "239.1.#{_1 / 256}.#{_1 % 256}/32" }
