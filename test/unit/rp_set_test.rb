@@ -178,4 +178,17 @@ class RpSet_Test < Test::Unit::TestCase
   def test_mappings_read_as_text
     assert_equal '239.0.0.0/8 RP 10.0.0.1 priority 0 static', set('10.0.0.1').mappings[0].to_s
   end
+
+  # A BSR's mappings carry its Bootstrap's hash mask length (RFC 5059
+  # 3.1.5), and the hash uses it: in 239.1.2.7 mask 30 picks 10.0.0.1,
+  # mask 8 picks 10.0.0.2.
+  def test_the_hash_uses_the_mappings_mask
+    set = RpSet.new
+    %w[10.0.0.1 10.0.0.2].each { set.add(group: '239.0.0.0/8', rp: _1, origin: :bsr) }
+    assert_equal '10.0.0.1', set.rp('239.1.2.7')
+    set = RpSet.new
+    %w[10.0.0.1 10.0.0.2].each { set.add(group: '239.0.0.0/8', rp: _1, origin: :bsr, hash_mask_len: 8) }
+    assert_equal '10.0.0.2', set.rp('239.1.2.7')
+    assert_equal [8, 8], set.mappings.map(&:hash_mask_len)
+  end
 end

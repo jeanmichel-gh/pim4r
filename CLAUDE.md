@@ -155,7 +155,8 @@ pim/producers.rb    PIM::Producers: the selected route's metric from
                     ospfd's and isis4rd's APIs
 pim/rp_set.rb       PIM::RpSet: static RPs, the BSR's set, the hash (4.7)
 pim/ssm.rb          PIM::Ssm: the SSM range (4.8)
-pim/bsr.rb          PIM::Bsr (RFC 5059)
+pim/bsr.rb          PIM::Bsr (RFC 5059, docs/bsr.md): the election, the
+                    RP-Set at the BSR and at every router, the C-RP
 pim/mroute.rb       PIM::Mroute: the multicast routing socket's options,
                     its VIF and MFC structures, the upcalls and the
                     counters (linux/mroute.h)
@@ -206,8 +207,10 @@ test/fixtures/      captures of FRR's pimd and pim6d, tcpdump's line for
                     record.sh; producers/, FRR's assert metrics beside
                     ospfd's and isisd's routes one hop on, and record.sh
 docs/               building-objects.md; kernel.md, step 0's
-                    measurements; daemon.md, pim4rd and pim4r-cli; then
-                    sim.md, capture.md, fault-matrix.md
+                    measurements; daemon.md, pim4rd and pim4r-cli;
+                    capture.md; mixed-vendor.md, the tests with FRR;
+                    bsr.md, the Bootstrap Router; then sim.md,
+                    fault-matrix.md
 ```
 
 ## Conventions
@@ -537,7 +540,7 @@ joins.
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18; 4h `pim4r capture`, `docs/capture.md`, #19; 4i the mixed-vendor tests with FRR, `docs/mixed-vendor.md` |
-| 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
+| 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md` |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
 | `develop-pim4r` into `master` | After step 7 |
@@ -647,3 +650,10 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   when only the state had gone. FRR 10.7.1 does not forward the first
   Register's packet, can wait up to 31 s for its SPT bit, and keeps
   forwarding as a sparse-mode Assert loser; the tests allow for each.
+- 2026-12-15: 4i merged as 0acedb0, with the owner's word; step 4 is
+  done. Step 5 is in four parts: 5a `Bsr` on its own, 5b `pim4rd`'s
+  BSR, 5c the wire check both ways against FRR, 5d RP failover with
+  FRR's BSR. 5a: RFC 5059 for the global zone, both machines, Store
+  RP-Set with fragments, the C-RP-Set and holdtime 0 at the BSR, the
+  C-RP's backoffs, a new neighbor primed, and BS_Rand_Override; FRR's
+  recorded Bootstraps stored (`docs/bsr.md`).
