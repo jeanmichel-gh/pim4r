@@ -245,4 +245,72 @@ class AssertMachine_Test < Test::Unit::TestCase
     assert_equal [], m.assert_timer_expires(5)
     assert_nil m.due
   end
+
+  # ---- An unavailable metric (routescope docs/design/pim-sm.md, "An
+  # unavailable field"): the yield.
+
+  SPT_NONE = Metric.new(false, nil, nil, ME)
+  RPT_NONE = Metric.new(true, 110, nil, ME)
+
+  def test_an_unavailable_metric_loses_to_every_metric
+    assert SPT_NONE.unavailable?
+    assert RPT_NONE.unavailable?
+    assert_false SPT_MINE.unavailable?
+    assert_false INF.unavailable?
+    [RPT_BAD, SPT_BAD, INF].each do |other|
+      assert other.better_than?(SPT_NONE), other.to_s
+      assert_false SPT_NONE.better_than?(other), other.to_s
+    end
+    assert_false SPT_NONE.better_than?(SPT_NONE)
+    assert_equal '{0,?,?,10.0.0.1}', SPT_NONE.to_s
+  end
+
+  def test_sg_ni_an_rpt_assert_is_yielded_to
+    m = machine
+    assert_equal [], recv(m, RPT_BAD, my: SPT_NONE, me: SPT_NONE)
+    assert_equal [M::LOSER, '10.0.0.8', 190], view(m)
+  end
+
+  def test_sg_ni_a_cancel_is_not_yielded_to
+    m = machine
+    assert_equal [], recv(m, INF, my: SPT_NONE, me: SPT_NONE)
+    assert_equal [M::NO_INFO, nil, nil], view(m)
+  end
+
+  def test_sg_ni_an_spt_assert_is_yielded_to
+    m = machine
+    assert_equal [:set_spt_bit], recv(m, SPT_BAD, my: SPT_NONE, me: SPT_NONE)
+    assert_equal M::LOSER, m.state
+  end
+
+  def test_star_ni_an_rpt_assert_is_yielded_to
+    m = machine(:star_g)
+    assert_equal [], recv(m, RPT_BAD, my: RPT_NONE, me: RPT_NONE)
+    assert_equal M::LOSER, m.state
+  end
+
+  # In the yield, the winner's RPT Assert restarts Assert_Time though
+  # my_assert_metric is infinite (no SPT bit since the Prune).
+  def test_l_the_winners_rpt_assert_restarts_a_yield
+    m = machine(:sg, M::LOSER, winner: RPT_BAD, at: 190)
+    assert_equal [], recv(m, RPT_BAD, my: INF, could: false, me: SPT_NONE, now: 50)
+    assert_equal [M::LOSER, '10.0.0.8', 230], view(m)
+    assert_equal [], recv(m, RPT_BAD, my: INF, could: false, me: SPT_MINE, now: 60)
+    assert_equal 230, m.at, '4.6.1: no restart with a metric'
+  end
+
+  def test_l_the_winners_cancel_ends_a_yield
+    m = machine(:sg, M::LOSER, winner: RPT_BAD, at: 190)
+    assert_equal [], recv(m, INF.with(address: '10.0.0.8'), my: INF, could: false, me: SPT_NONE)
+    assert_equal M::NO_INFO, m.state
+  end
+
+  def test_withhold_leaves_winner_with_no_cancel
+    m = machine(:sg, M::WINNER, winner: SPT_MINE, at: 187)
+    assert_equal [], m.withhold
+    assert_equal [M::NO_INFO, nil, nil], view(m)
+    m = machine(:sg, M::LOSER, winner: SPT_BAD, at: 190)
+    assert_equal [], m.withhold
+    assert_equal M::LOSER, m.state
+  end
 end

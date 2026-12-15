@@ -224,8 +224,52 @@ are what FRR shows it would assert with, not an Assert it sent. Step
 4's mixed-vendor assert test, where pim4rd's Assert meets FRR's, checks
 the wire.
 
-### Still to come
+### An unavailable preference or metric
 
-- `Tree` taking an unavailable preference or metric as the design says:
-  no Assert, and a yield to a valid one. Today `Tree` reads `nil` as 0.
-  Until that is built, `pim4rd` must not feed `KernelMrib` to `Tree`.
+`Tree` takes `nil` from the MRIB as unavailable, as the design says
+(routescope `docs/design/pim-sm.md`, "An unavailable field"). For that
+(S,G) or (*,G), it sends no Assert at all on any interface: no Assert,
+and no AssertCancel. No metric it could write would lose safely:
+- with the RPT bit set, the largest values are an AssertCancel;
+- with the RPT bit clear, they still beat every valid (*,G) Assert.
+
+**The yield.** It yields instead, a policy of its own beside 4.6.1's
+and 4.6.2's machines.
+- **To what.** Only to a valid Assert that is not an AssertCancel, for
+  that (S,G) or (*,G), on an outgoing interface. Its sender becomes the
+  winner there for Assert_Time, and `Tree` stops forwarding there.
+- **What restarts it.** A new Assert from that winner, with the RPT bit
+  or without.
+- **What ends it, and forwarding resumes.** Any one of:
+  - the winner's AssertCancel;
+  - the winner leaving as a neighbor;
+  - a new Generation ID in the winner's Hello;
+  - Assert_Time running out.
+  An AssertCancel from another neighbor changes nothing.
+- **What it does not touch.** It is local to that interface, so
+  another outgoing interface keeps its receivers. The upstream Join
+  stays with `RPF'`, which takes an assert winner only from the RPF
+  interface's own assert state.
+- **When the route has its metric again**, the Loser is 4.6.1's: the
+  winner's RPT Assert no longer restarts Assert_Time. When it runs out,
+  the next packet makes this router assert.
+
+**Data with no neighbor asserting.** A packet on an outgoing interface,
+which would start an Assert, starts nothing. `Tree` keeps forwarding
+there: duplicates on that LAN rather than a LAN with no forwarder. A
+yielded interface is not in the olist, so its packets are not this
+case.
+
+**What `Tree` answers.** Each case answers a `Tree::MribUnavailable`
+naming the entry, the interface, the route's address (S, or RP(G)) and
+what happened:
+- `:data`: such a packet, a duplicate for the daemon to count;
+- `:withheld`: an Assert or AssertCancel the machine would have sent. A
+  Winner whose route lost its metric leaves Winner with nothing on the
+  wire;
+- `:yielded`: the yield taken.
+
+`Tree#asserts` marks a yielded Loser `yielded: true`. These are what
+`pim4rd`'s `mrib_unavailable` event, `show.rpf` and `show.mroutes`
+read. `test/unit/tree_assert_test.rb` and
+`test/unit/tree/assert_test.rb` hold each case, on both tree types.

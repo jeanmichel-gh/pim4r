@@ -108,7 +108,9 @@ if conf['rp'] || conf['routes']
   rps = PIM::RpSet.new
   rps.add(group: conf.fetch('rp_group', '224.0.0.0/4'), rp: conf['rp']) if conf['rp']
   mrib = PIM::Mrib.new
-  conf.fetch('routes', []).each { mrib.add(_1['prefix'], interface: _1['interface'], next_hop: _1['next_hop']) }
+  conf.fetch('routes', []).each do |r|
+    mrib.add(r['prefix'], interface: r['interface'], next_hop: r['next_hop'], pref: r['pref'], metric: r['metric'])
+  end
   tree = PIM::Tree.new(rp_set: rps, mrib: mrib, period: conf.fetch('jp_period', PIM::Tree::T_PERIODIC),
                        random: Random.new(conf.fetch('seed', 1)),
                        register_suppression_time: conf.fetch('register_suppression',

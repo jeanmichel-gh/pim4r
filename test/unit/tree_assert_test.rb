@@ -123,7 +123,8 @@ class TreeAssert_Test < Test::Unit::TestCase
     assert_equal [[{ type: :assert, group: "#{G}/32", source: S, preference: 110, metric: 20 }, 'eth1']],
                  asserts_sent(actions)
     assert_equal [{ kind: :sg, source: S, group: G, interface: 'eth1', state: :winner, winner: ME1,
-                    metric: Tree::AssertMetric.new(false, 110, 20, ME1), assert_timer: 180 }], @tree.asserts
+                    metric: Tree::AssertMetric.new(false, 110, 20, ME1), assert_timer: 180, yielded: false }],
+                 @tree.asserts
   end
 
   def test_no_assert_before_the_spt_bit
@@ -470,6 +471,179 @@ class TreeAssert_Test < Test::Unit::TestCase
     def m.assert_timer_expires(_now) = []
     e = assert_raise(RuntimeError) { @tree.tick(180) }
     assert_match(/assert_timer_expires left its timer due/, e.message)
+  end
+
+  # ---- An unavailable metric (routescope docs/design/pim-sm.md, "An
+  # unavailable field"): no Assert at all, and a yield to a valid one.
+
+  CANCEL = { rpt: true, pref: Assert::INFINITE_PREFERENCE, metric: Assert::INFINITE_METRIC }.freeze
+
+  # The route to S, or with a prefix the RP's, with no preference and no
+  # metric: a producer pim4rd does not know.
+  def unknown(prefix = '10.8.0.0/16') = @mrib.add(prefix, interface: 'eth0', next_hop: U)
+
+  def unavailable(actions) = actions.grep(Tree::MribUnavailable).map(&:to_s)
+
+  # The (S,G) forwarder on eth1, S's metric unknown, has yielded to X's
+  # Assert(*,G) naming S.
+  def sg_yield(now: 5)
+    unknown
+    sg_forwarder
+    actions = rx(assert_msg(rpt: true, metric: 30), now: now)
+    assert @tree.lost_assert(S, G, 'eth1')
+    actions
+  end
+
+  def test_an_sg_forwarder_with_no_metric_yields_to_a_star_assert
+    actions = sg_yield
+    assert_empty asserts_sent(actions)
+    assert_equal ["(#{S},#{G}) assert on eth1: no_info -> loser"], changes(actions)
+    assert_equal ["(#{S},#{G}) on eth1: no preference or metric for #{S}, yielded"], unavailable(actions)
+    assert_equal [], @tree.inherited_olist(S, G)
+    assert_equal [{ kind: :sg, source: S, group: G, interface: 'eth1', state: :loser, winner: X,
+                    metric: Tree::AssertMetric.new(true, 110, 30, X), assert_timer: 185, yielded: true }],
+                 @tree.asserts
+    largest = Tree::AssertMetric.new(false, Codec::U31, Codec::U32, ME1)
+    assert largest.better_than?(Tree::AssertMetric.new(true, 110, 30, X)),
+           'the largest values with the RPT bit clear would have won'
+  end
+
+  def test_an_sg_forwarder_with_no_metric_yields_to_an_sg_assert
+    unknown
+    sg_forwarder
+    actions = rx(assert_msg(pref: 200, metric: 900))
+    assert_empty asserts_sent(actions)
+    assert_equal ["(#{S},#{G}) assert on eth1: no_info -> loser"], changes(actions)
+    assert @tree.lost_assert(S, G, 'eth1')
+  end
+
+  # The packet on eth1 is the other forwarder's: with no metric on
+  # either router, both forward and neither asserts.
+  def test_data_on_an_olist_interface_with_no_metric_is_a_duplicate_not_an_assert
+    unknown
+    sg_forwarder
+    [3, 4].each do |now|
+      actions = data('eth1', now: now)
+      assert_empty asserts_sent(actions)
+      assert_empty changes(actions)
+      assert_equal ["(#{S},#{G}) on eth1: no preference or metric for #{S}, data"], unavailable(actions)
+    end
+    assert_empty @tree.asserts
+    assert_equal ['eth1'], data('eth0', now: 5).grep(Tree::Forward).first.olist
+    assert_empty asserts_sent(@tree.tick(400))
+  end
+
+  def test_a_star_forwarder_with_no_metric_sends_no_cancel_and_yields
+    unknown('10.9.0.0/16')
+    star_forwarder
+    assert_equal ["(*,#{G}) on eth1: no preference or metric for #{RP}, data"], unavailable(data('eth1'))
+    actions = rx(assert_msg(source: '0.0.0.0', rpt: true, pref: 110, metric: 30))
+    assert_empty asserts_sent(actions), 'no Assert, and no AssertCancel'
+    assert_equal ["(*,#{G}) assert on eth1: no_info -> loser"], changes(actions)
+    assert_equal ["(*,#{G}) on eth1: no preference or metric for #{RP}, yielded"], unavailable(actions)
+    assert_equal ['eth1'], @tree.lost_assert_star(G)
+    assert Tree::AssertMetric.new(true, Codec::U31, Codec::U32, ME1).infinite?,
+           'the largest values with the RPT bit set are an AssertCancel'
+  end
+
+  def test_a_cancel_is_not_yielded_to_and_not_answered
+    unknown
+    sg_forwarder
+    actions = rx(assert_msg(**CANCEL))
+    assert_empty asserts_sent(actions)
+    assert_empty changes(actions)
+    refute @tree.lost_assert(S, G, 'eth1')
+  end
+
+  def test_the_yield_ends_on_the_winners_cancel_not_anothers
+    sg_yield
+    actions = rx(assert_msg(**CANCEL), from: D, now: 6)
+    assert_empty changes(actions)
+    assert @tree.lost_assert(S, G, 'eth1')
+    actions = rx(assert_msg(**CANCEL), now: 7)
+    assert_equal ["(#{S},#{G}) assert on eth1: loser -> no_info"], changes(actions)
+    assert_empty asserts_sent(actions)
+    assert_equal ['eth1'], @tree.inherited_olist(S, G)
+  end
+
+  def test_the_winners_asserts_restart_the_yield_until_assert_time
+    sg_yield
+    assert_empty changes(rx(assert_msg(rpt: true, metric: 30), now: 20))
+    assert_equal 200, @tree.asserts.first[:assert_timer]
+    hear('eth1', X, now: 100)
+    assert_empty changes(@tree.tick(199.9))
+    actions = @tree.tick(200)
+    assert_equal ["(#{S},#{G}) assert on eth1: loser -> no_info"], changes(actions)
+    assert_equal ['eth1'], @tree.inherited_olist(S, G)
+  end
+
+  def test_the_yield_ends_when_the_winner_restarts_or_leaves
+    sg_yield
+    assert_equal ["(#{S},#{G}) assert on eth1: loser -> no_info"], changes(hear('eth1', X, genid: 2, now: 30))
+    data('eth0', now: 31)
+    sg_again = rx(assert_msg(rpt: true, metric: 30), now: 32)
+    assert_equal ["(#{S},#{G}) assert on eth1: no_info -> loser"], changes(sg_again)
+    assert_equal ["(#{S},#{G}) assert on eth1: loser -> no_info"],
+                 changes(hear('eth1', X, genid: 2, holdtime: 0, now: 33))
+    assert_equal ['eth1'], @tree.inherited_olist(S, G)
+  end
+
+  # The yield is eth1's: eth2's receiver is still served, and the Join
+  # upstream stays with RPF'(S,G).
+  def test_the_yield_is_one_interfaces_and_keeps_the_upstream_join
+    @mrib.add('10.0.2.0/24', interface: 'eth2')
+    @n['eth2'] = interface('eth2', '10.0.2.1')
+    hear('eth2', '10.0.2.5')
+    join('eth2', S, src: '10.0.2.5', upstream: '10.0.2.1')
+    unknown
+    sg_forwarder
+    assert_equal %w[eth1 eth2], @tree.inherited_olist(S, G)
+    actions = rx(assert_msg(rpt: true, metric: 30))
+    assert_equal ['eth2'], @tree.inherited_olist(S, G)
+    assert_empty jps(actions), 'JoinDesired(S,G) holds: no Prune'
+    assert_equal Tree::Rpf.new('eth0', U), @tree.rpf_prime(S, G)
+    assert_equal ['eth2'], data('eth0', now: 6).grep(Tree::Forward).first.olist
+  end
+
+  def test_a_winner_whose_metric_goes_leaves_with_no_cancel
+    sg_forwarder
+    data('eth1')
+    unknown
+    actions = @tree.refresh(10)
+    assert_equal ["(#{S},#{G}) assert on eth1: winner -> no_info"], changes(actions)
+    assert_empty asserts_sent(actions)
+    assert_equal ["(#{S},#{G}) on eth1: no preference or metric for #{S}, withheld"], unavailable(actions)
+    assert_equal ['eth1'], @tree.inherited_olist(S, G)
+  end
+
+  # Whatever reaches a Winner whose metric went before step_assert saw
+  # it, nothing goes on the wire.
+  def test_a_send_is_withheld_whatever_reaches_the_machine_first
+    sg_forwarder
+    data('eth1')
+    unknown
+    def @tree.step_assert(*) = []
+    actions = @tree.tick(180)
+    assert_empty asserts_sent(actions)
+    assert_equal ["(#{S},#{G}) assert on eth1: winner -> no_info"], changes(actions)
+    assert_equal ["(#{S},#{G}) on eth1: no preference or metric for #{S}, withheld"], unavailable(actions)
+  end
+
+  # With its metric back, the loser is 4.6.1's: the winner's RPT
+  # Assert no longer restarts Assert_Time, and after it this router
+  # asserts.
+  def test_with_its_metric_back_the_loser_asserts_after_assert_time
+    sg_yield
+    @mrib.add('10.8.0.0/16', interface: 'eth0', next_hop: U, pref: 110, metric: 20)
+    assert_empty changes(@tree.refresh(10))
+    hear('eth1', X, now: 100)
+    rx(assert_msg(rpt: true, metric: 30), now: 100)
+    assert_equal ["(#{S},#{G}) assert on eth1: loser -> no_info"], changes(@tree.tick(185))
+    data('eth0', now: 186)
+    actions = data('eth1', now: 187)
+    assert_equal ["(#{S},#{G}) assert on eth1: no_info -> winner"], changes(actions)
+    assert_equal [[{ type: :assert, group: "#{G}/32", source: S, preference: 110, metric: 20 }, 'eth1']],
+                 asserts_sent(actions)
   end
 
   def test_my_own_address_has_a_zero_metric

@@ -27,7 +27,7 @@ module PIM
   # route that covers it with the longest prefix, with its interface,
   # its next hop (nil when the prefix is directly connected), and its
   # preference and metric for the assert metric of 4.6.3 (nil when not
-  # known).
+  # known: PIM::Tree then sends no Assert on that route, and yields).
   #
   # PIM reads unicast routing; it does not make it. This table is
   # static, for PIM::Tree and its tests. pim4rd's netlink adapter, step

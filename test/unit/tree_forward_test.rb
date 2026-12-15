@@ -31,7 +31,8 @@ require 'pim/tree'
 #   eth2 10.0.2.1, toward S: W 10.0.2.2, a router
 #   eth1 10.0.1.1, the receivers' LAN, or D 10.0.1.2, a router
 #   eth3 10.0.3.1, a source's LAN: S3 10.0.3.50, a host
-#   RP 10.9.9.9 via U; S 10.8.1.1 via W
+#   RP 10.9.9.9 via U, preference 110, metric 30; S 10.8.1.1 via W,
+#   preference 110, metric 20
 class TreeForward_Test < Test::Unit::TestCase
   include PIM
 
@@ -54,8 +55,8 @@ class TreeForward_Test < Test::Unit::TestCase
     @rps.add(group: '224.0.0.0/4', rp: RP)
     @mrib = Mrib.new
     %w[0 1 2 3].each { @mrib.add("10.0.#{_1}.0/24", interface: "eth#{_1}") }
-    @mrib.add('10.9.0.0/16', interface: 'eth0', next_hop: U)
-    @mrib.add('10.8.0.0/16', interface: 'eth2', next_hop: W)
+    @mrib.add('10.9.0.0/16', interface: 'eth0', next_hop: U, pref: 110, metric: 30)
+    @mrib.add('10.8.0.0/16', interface: 'eth2', next_hop: W, pref: 110, metric: 20)
     @tree = Tree.new(rp_set: @rps, mrib: @mrib, random: Half.new, addresses: addresses, **opts)
     @n = %w[0 1 2 3].to_h { ["eth#{_1}", interface("eth#{_1}", "10.0.#{_1}.1")] }
     hear('eth0', U)

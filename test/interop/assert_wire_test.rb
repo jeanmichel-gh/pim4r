@@ -88,8 +88,10 @@ class AssertWire_Test < Test::Unit::TestCase
     lines = @lab.ours(seconds: 30, after: 0, holdtime: 60,
                       receiver: { interface: 'recv0', address: '10.0.98.1' },
                       traffic: { interface: 'recv0', source: s, group: G, every: 0.5, from: 1 },
-                      routes: [{ prefix: '10.0.12.0/24', interface: Lab::IF },
-                               { prefix: '10.0.98.0/24', interface: 'recv0' }],
+                      # Connected, 0 and 0, as KernelMrib gives them: an
+                      # unavailable metric would assert nothing.
+                      routes: [{ prefix: '10.0.12.0/24', interface: Lab::IF, pref: 0, metric: 0 },
+                               { prefix: '10.0.98.0/24', interface: 'recv0', pref: 0, metric: 0 }],
                       script: [{ on: 'joined', data: data }, { on: 'done', stop: true }]) do |line|
       # Our SPT bit needs a packet from S once FRR's Join is in: then
       # the packet on veth0.

@@ -157,6 +157,19 @@ module PIM
       def to_s = "#{Tree.entry(kind, source, group)} assert on #{interface}: #{from} -> #{to}"
     end
 
+    # This router's metric for an (S,G) or (*,G) Assert on interface is
+    # unavailable: its MRIB route to address, S or RP(G), has no
+    # preference or no metric (routescope docs/design/pim-sm.md, "An
+    # unavailable field"). what is
+    # - :data, a packet on that outgoing interface, which this router
+    #   would have asserted on and forwards there still: a duplicate on
+    #   that LAN, for the owner to count;
+    # - :withheld, an Assert or AssertCancel the machine would have sent;
+    # - :yielded, a neighbor's valid Assert taken as the winner's.
+    MribUnavailable = Data.define(:kind, :source, :group, :interface, :address, :what) do
+      def to_s = "#{Tree.entry(kind, source, group)} on #{interface}: no preference or metric for #{address}, #{what}"
+    end
+
     # An upstream machine changed state: kind is :star_g, :sg or
     # :sg_rpt; source is nil for (*,G).
     UpstreamChange = Data.define(:kind, :source, :group, :from, :to) do
@@ -616,12 +629,14 @@ module PIM
     end
 
     # Every Assert machine held, as hashes: kind, source (nil for
-    # (*,G)), group, interface, state, AssertWinner, AssertWinnerMetric
-    # and the Assert Timer's clock time.
+    # (*,G)), group, interface, state, AssertWinner, AssertWinnerMetric,
+    # the Assert Timer's clock time, and yielded, a Loser whose own
+    # metric is unavailable.
     def asserts
       assert_machines.map do |(kind, s, g, i), m|
         { kind: kind, source: s, group: g, interface: i, state: m.state, winner: m.winner,
-          metric: m.winner_metric, assert_timer: m.at }
+          metric: m.winner_metric, assert_timer: m.at,
+          yielded: m.state == AssertMachine::LOSER && assert_unavailable?(kind, s, g, i) }
       end
     end
 
@@ -1234,7 +1249,10 @@ module PIM
       did = case m.state
             when AssertMachine::WINNER
               could = sg ? could_assert(source, group, interface) : could_assert_star(group, interface)
-              could ? [] : m.could_assert_false(now)
+              if assert_unavailable?(kind, source, group, interface) then m.withhold + [:withheld]
+              elsif could then []
+              else m.could_assert_false(now)
+              end
             when AssertMachine::LOSER
               tracking = sg ? assert_tracking_desired(source, group, interface) :
                               assert_tracking_desired_star(group, interface)
@@ -1260,10 +1278,24 @@ module PIM
       lose(kind, source, group, interface, m, now) if m
     end
 
-    # The change, the sends and A6's SPT bit of what a machine did.
+    # The change, the sends and A6's SPT bit of what a machine did. A
+    # machine whose metric is unavailable sends nothing: what it would
+    # send is withheld, and its Winner state left (AssertMachine#withhold).
+    # step_assert leaves Winner first on the next settle; this holds for
+    # an event that reaches the machine before it.
     def assert_did(kind, source, group, interface, m, before, did)
       out = []
+      sends = did & %i[send_assert send_cancel]
+      unavailable = assert_unavailable?(kind, source, group, interface)
+      if unavailable && !sends.empty?
+        m.withhold
+        did = did - sends + [:withheld]
+      end
+      out << unavailable(kind, source, group, interface, :withheld) if did.include?(:withheld)
       out << AssertChange.new(kind, source, group, interface, before, m.state) if m.state != before
+      if unavailable && m.state == AssertMachine::LOSER && before != AssertMachine::LOSER
+        out << unavailable(kind, source, group, interface, :yielded)
+      end
       out << assert_send(kind, source, group, interface) if did.include?(:send_assert)
       out << assert_cancel(kind, source, group, interface) if did.include?(:send_cancel)
       if did.include?(:set_spt_bit) && rpf_interface(source) == interface && @up_sg[[source, group]]&.joined?
@@ -1310,29 +1342,45 @@ module PIM
       if spt && inherited_olist(source, group).include?(iif)
         return unless could_assert(source, group, iif)
 
-        m = assert_machine(:sg, source, group, iif)
         kind = :sg
+        s = source
         me = spt_assert_metric(source, iif)
       elsif !spt && inherited_olist_rpt(source, group).include?(iif)
         return unless could_assert_star(group, iif)
 
-        m = assert_machine(:star_g, nil, group, iif)
         kind = :star_g
+        s = nil
         me = rpt_assert_metric(group, iif)
       else
         return
       end
+      if me.unavailable?
+        @pending << unavailable(kind, s, group, iif, :data)
+        return
+      end
+      m = assert_machine(kind, s, group, iif)
       before = m.state
-      @pending.concat(assert_did(kind, kind == :sg ? source : nil, group, iif, m, before, m.data_arrives(now, me)))
+      @pending.concat(assert_did(kind, s, group, iif, m, before, m.data_arrives(now, me)))
     end
 
-    # MRIB.pref(A) and MRIB.metric(A): 0 for this router's own address
-    # and where the MRIB has no value; infinite with no route.
+    # Is this router's metric for kind's Assert on interface unavailable?
+    def assert_unavailable?(kind, source, group, interface)
+      metric = kind == :sg ? spt_assert_metric(source, interface) : rpt_assert_metric(group, interface)
+      metric.unavailable?
+    end
+
+    def unavailable(kind, source, group, interface, what)
+      MribUnavailable.new(kind, source, group, interface, kind == :sg ? source : Tree.addr(@rp_set.rp(group)), what)
+    end
+
+    # MRIB.pref(A) and MRIB.metric(A): 0 for this router's own address;
+    # infinite with no route; nil, unavailable, where the route has no
+    # value.
     def route_metric(address)
       return [0, 0] if mine?(address)
 
       route = @mrib.lookup(address) or return [Codec::U31, Codec::U32]
-      [route.pref || 0, route.metric || 0]
+      [route.pref, route.metric]
     end
 
     # RPF'(S,G) and RPF'(*,G) with no assert state: the MRIB's neighbor.
