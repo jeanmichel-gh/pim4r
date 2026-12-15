@@ -150,6 +150,8 @@ pim/netlink.rb      PIM::Netlink: the kernel's routes, nexthop objects
 pim/kernel_mrib.rb  PIM::KernelMrib: the MRIB from the kernel's route,
                     the producer's preference and metric, and the
                     choice among equal-cost next hops
+pim/producers.rb    PIM::Producers: the selected route's metric from
+                    ospfd's and isis4rd's APIs
 pim/rp_set.rb       PIM::RpSet: static RPs, the BSR's set, the hash (4.7)
 pim/ssm.rb          PIM::Ssm: the SSM range (4.8)
 pim/bsr.rb          PIM::Bsr (RFC 5059)
@@ -180,7 +182,8 @@ test/support/       helpers for the tests; netns.rb, the kernel tier's
 test/fixtures/      captures of FRR's pimd and pim6d, and record-frr.sh,
                     which records them; frr-routes/, FRR's route table
                     with OSPF, IS-IS, connected and static routes, and
-                    record.sh
+                    record.sh; producers/, FRR's assert metrics beside
+                    ospfd's and isisd's routes one hop on, and record.sh
 docs/               building-objects.md; kernel.md, step 0's
                     measurements; then daemon.md, sim.md, capture.md,
                     fault-matrix.md
@@ -327,8 +330,10 @@ From the design (`pim-sm.md`, "What exists" and "The daemon"):
     and its producer, never the producer's metric (zebra writes
     priority 20 for every route). Preference comes from a table by
     `rtm_protocol`, FRR's distances by default; the metric from the
-    producer's API. Among equal-cost next hops, the highest address
-    that is a PIM neighbor. `Tree` reads an unavailable field as 0
+    producer's API, `Producers`: ospfd's cost, or an ext2 route's
+    type-2 cost; isisd's metric at Level 1, else Level 2. These match
+    FRR's assert metrics for the same routes. Among equal-cost next
+    hops, the highest address that is a PIM neighbor. `Tree` reads an unavailable field as 0
     today, so `pim4rd` must not feed it `KernelMrib` until `Tree` does
     what the design says for one.
 - Three contracts with the kernel are measured in step 0 before the
@@ -496,11 +501,11 @@ joins.
 
 | Step | Status |
 | --- | --- |
-| 0. The kernel's contracts, measured in namespaces, each script kept as a test | In parts, with step 4's: the controller, the VIFs, `NOCACHE`, an MFC entry and `WHOLEPKT`, #12; a Register at the RP and the upcall for the SPT switch, #13; what a netlink route carries, FRR's distances and its equal-cost choice, #14; the check against FRR's own Asserts next |
+| 0. The kernel's contracts, measured in namespaces, each script kept as a test | In parts, with step 4's: the controller, the VIFs, `NOCACHE`, an MFC entry and `WHOLEPKT`, #12; a Register at the RP and the upcall for the SPT switch, #13; what a netlink route carries, FRR's distances and its equal-cost choice, #14; the producers' metrics against FRR's assert metrics, #15; on the wire with step 4's mixed-vendor assert test |
 | 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
-| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14 |
+| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15 |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
@@ -566,3 +571,8 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   measurement and FRR's route table as a fixture, opened as #14. The
   producers' metrics, the check against FRR's Asserts and `Tree`'s
   handling of an unavailable field come next.
+- 2026-12-15: 4c merged as bf731f0, with ospfd's protocol 89 added to
+  the preferences before the merge. 4d, `PIM::Producers`: the metric
+  from ospfd's and isis4rd's APIs, held to FRR's assert metrics in a
+  recorded lab, opened as #15. FRR sent no Assert on the wire there; the
+  mixed-vendor assert test checks it.

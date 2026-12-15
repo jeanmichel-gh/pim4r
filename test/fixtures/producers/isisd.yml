@@ -1,0 +1,8 @@
+system_id: 0000.0000.0006
+hostname: p
+areas: [49.0001]
+level: 2
+metric_style: wide
+forwarding: true
+interfaces:
+  - { name: wo, ip_addresses: [10.0.60.2], metric: 1 }

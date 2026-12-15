@@ -181,11 +181,51 @@ Two runs do not tell which rule FRR follows. Each router's choice is
 its own: two routers that choose differently still build a working
 tree, and an Assert settles a LAN where both forward.
 
+### The producers' metric
+
+`PIM::Producers` gives `KernelMrib` its metric. It asks the producer
+that installed the route, over its management API: `show.routes` on a
+Unix socket, once until the kernel's routes change.
+- **ospfd** (ospfv2), protocol 89, at `/run/ospfv2/ospfd.sock`:
+  - an ext2 route's metric is its type-2 cost;
+  - every other route's metric is its cost.
+- **isis4rd** (isis), protocol 187, at `/run/isis4r/isisd.sock`: the
+  prefix's metric at Level 1 if it has one, else at Level 2. That is
+  the route isisd installs when both levels reach a prefix (RFC 1142
+  7.2.12).
+- **Anything else is unavailable (`nil`):** another producer, a prefix
+  the producer does not list, or a producer that does not answer.
+  `#errors` says why, and the producer is asked again on the next
+  lookup.
+
+**Held to FRR's own assert metrics** (`test/fixtures/producers/`,
+recorded by its `record.sh` on 2026-12-15).
+- **The lab.** Three FRR 10.7.1 routers run pimd, ospfd and isisd, with
+  four sources behind F2: OSPF intra-area, OSPF E2 (type-2 cost 50),
+  OSPF E1 (type-1 cost 30) and IS-IS only.
+  - A receiver's SSM joins give F1 (S,G) state toward its LAN.
+  - `show ip pim assert-metric` on F1 then names the preference and
+    metric F1 asserts with.
+  - ospfv2's ospfd and isis's isisd run in P, F1's neighbor at cost 1 in
+    both protocols.
+- **The result.**
+  - FRR asserts with its route table's distance and metric: 110/17,
+    110/50, 110/47 and 115/14.
+  - In P, `KernelMrib` with `Producers` gives the same preference and
+    the metric with the link's cost added: 110/18, 110/48 and 115/15.
+  - The E2 route stays 110/50, since an E2 metric is the type-2 cost at
+    every router.
+  - `test/unit/producers_test.rb` holds this.
+
+**Not seen on the wire.** FRR sent no Assert in this lab, for packets
+on its outgoing interface nor for an inferior Assert from a neighbor:
+its (S,G) state there had no SPT bit when they came. So the numbers
+are what FRR shows it would assert with, not an Assert it sent. Step
+4's mixed-vendor assert test, where pim4rd's Assert meets FRR's, checks
+the wire.
+
 ### Still to come
 
-- The metric from `ospfd`'s and `isis4rd`'s APIs.
-- The check against the preference and metric FRR's pimd puts in its
-  own Assert, captured on the wire.
 - `Tree` taking an unavailable preference or metric as the design says:
   no Assert, and a yield to a valid one. Today `Tree` reads `nil` as 0.
   Until that is built, `pim4rd` must not feed `KernelMrib` to `Tree`.
