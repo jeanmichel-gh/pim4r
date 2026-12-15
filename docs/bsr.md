@@ -165,3 +165,23 @@ For 5b:
 - `test/kernel/bsr_test.rb`: three pim4rds in network namespaces. On
   ospflab the RP left the BSR and the last-hop router 0.24 s after the
   RP stopped, in both runs; the test allows 2 s.
+
+For 5c, `test/interop/bsr_wire_test.rb` checks the wire both ways
+against FRR's pimd, on one veth pair. Both are candidate BSRs and
+candidate RPs, FRR for 239.2.0.0/16 and pim4rd for 239.3.0.0/16.
+- **FRR elected.** pim4rd follows FRR's Bootstrap, and FRR's RP-Set
+  holds our range from our C-RP-Adv, priority 192 and holdtime 150.
+  When pim4rd stops, FRR's BSR drops our range: 1.1 to 1.3 s on
+  ospflab, with FRR 10.5.1 and 10.7.1.
+- **The lower candidate first.** pim4rd at priority 10 was elected 6.2
+  to 6.7 s after its start, FRR at 200 only 20.4 to 21.0 s after, in
+  three runs with FRR 10.7.1. Meanwhile FRR, still a pending candidate,
+  stored the RP-Set of our Bootstrap and sent us its C-RP-Adv. RFC 5059
+  3.1.1 has a Pending-BSR candidate only forward a BSM it does not
+  prefer. pim4rd then followed FRR's Bootstrap. So the test waits for
+  the election's end, not only for both ranges.
+- **pim4rd elected.** Our BSR holds FRR's range from its C-RP-Adv,
+  priority 192 and holdtime 151, and FRR's RP-Set holds both ranges
+  from our Bootstrap. When FRR's C-RP is removed, its withdrawal takes
+  its range out of our BSR, and our next Bootstrap out of FRR's
+  RP-Set.

@@ -540,7 +540,7 @@ joins.
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18; 4h `pim4r capture`, `docs/capture.md`, #19; 4i the mixed-vendor tests with FRR, `docs/mixed-vendor.md` |
-| 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR |
+| 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR, #22; 5c the wire check both ways against FRR |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
 | `develop-pim4r` into `master` | After step 7 |
@@ -664,3 +664,11 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   `expires_in` on `show.rp`, and the `bsr` and `rp` events. On
   ospflab, three pim4rds learn the RP from the BSR, and a graceful stop
   takes it away in 0.24 s (`test/kernel/bsr_test.rb`).
+- 2026-12-15: 5b merged as cbbb83b, with the owner's word. 5c: the
+  wire check, `test/interop/bsr_wire_test.rb`, FRR elected and then
+  pim4rd, each reading the other's Bootstrap and C-RP-Adv. FRR 10.5.1
+  and 10.7.1 withdraw a C-RP with Prefix Count 0 and holdtime 0, which
+  RFC 5059 4.2 forbids; on the owner's answer, our BSR takes it as
+  every range of that RP withdrawn. FRR 10.7.1, a pending candidate at
+  a higher priority, stores the RP-Set of our lower Bootstrap, which
+  3.1.1 does not have it do.
