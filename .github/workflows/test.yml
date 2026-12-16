@@ -24,13 +24,25 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      # From Google's mirror of Docker Hub, tagged as the Dockerfile names
-      # it, so the build takes it from the local store. Docker Hub refused
-      # the runner's pull with a 429 twice on 2026-12-16 (#30).
-      - name: The base image, from the mirror
+      # The base from Docker Hub, else Google's mirror of it, else AWS's
+      # mirror of Docker's official images, three rounds; tagged as the
+      # Dockerfile names it, so the build takes it from the local store.
+      # On 2026-12-16 Docker Hub, then Google's mirror, refused a runner's
+      # pull with a 429 (#30, and develop-pim4r's run after it). The three
+      # served the same digest that day.
+      - name: The base image
         run: |
-          docker pull -q mirror.gcr.io/library/ruby:4.0-slim
-          docker tag mirror.gcr.io/library/ruby:4.0-slim ruby:4.0-slim
+          for round in 1 2 3; do
+            for src in ruby:4.0-slim mirror.gcr.io/library/ruby:4.0-slim public.ecr.aws/docker/library/ruby:4.0-slim; do
+              if docker pull -q "$src"; then
+                docker tag "$src" ruby:4.0-slim
+                echo "ruby:4.0-slim from $src"
+                exit 0
+              fi
+            done
+            sleep 20
+          done
+          exit 1
       - name: The unit tier in the image
         run: docker build --target test .
       - name: The capture helper on a recorded session

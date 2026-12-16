@@ -766,3 +766,8 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   ospflab, two pim4rd containers with `NET_ADMIN` and `NET_RAW` on a
   Docker network became neighbors and elected a DR within 2 s. 8b is
   `develop-pim4r` into `master`, so routescope can pin it (8c).
+- 2026-12-16: 8a merged as 8be23f6. Docker Hub refused CI's pull of
+  `ruby:4.0-slim` with a 429 on #30, and Google's mirror on the push
+  run after it; the image job now tries Docker Hub, Google's mirror
+  and AWS's mirror in turn, three rounds. 8b, `develop-pim4r` into
+  `master`, is #31.
