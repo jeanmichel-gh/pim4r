@@ -1,0 +1,216 @@
+name: test
+
+# Each commit runs once: a pull request's commits through pull_request,
+# master and develop-pim4r through push (CLAUDE.md, "Branches"). A newer push
+# to a pull request cancels its older run; a run on master or develop-pim4r
+# is never cancelled. As rip4r's, with develop-pim4r beside master.
+on:
+  push:
+    branches: [master, develop-pim4r]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || ((github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop-pim4r') && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/develop-pim4r' }}
+
+jobs:
+  # The image: the unit tier in its test stage, then the capture helper
+  # on a recorded session and each program's help in the runtime image.
+  # routescope builds pim4r and pim4r-capture from this file.
+  image:
+    name: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      # The base from Docker Hub, else Google's mirror of it, else AWS's
+      # mirror of Docker's official images, three rounds; tagged as the
+      # Dockerfile names it, so the build takes it from the local store.
+      # On 2026-12-16 Docker Hub, then Google's mirror, refused a runner's
+      # pull with a 429 (#30, and develop-pim4r's run after it). The three
+      # served the same digest that day.
+      - name: The base image
+        run: |
+          for round in 1 2 3; do
+            for src in ruby:4.0-slim mirror.gcr.io/library/ruby:4.0-slim public.ecr.aws/docker/library/ruby:4.0-slim; do
+              if docker pull -q "$src"; then
+                docker tag "$src" ruby:4.0-slim
+                echo "ruby:4.0-slim from $src"
+                exit 0
+              fi
+            done
+            sleep 20
+          done
+          exit 1
+      - name: The unit tier in the image
+        run: docker build --target test .
+      - name: The capture helper on a recorded session
+        run: |
+          docker build -q --target capture -t pim4r-capture:ci .
+          docker run --rm -v "$PWD/test/fixtures:/f:ro" pim4r-capture:ci capture --protocol pim -r /f/frr-pim.pcap -c 1 > out.jsonl
+          grep -q '"capture"' out.jsonl && grep -q '"summary":"PIMv2, Hello' out.jsonl
+      - name: The programs in the runtime image
+        run: |
+          docker build -q -t pim4r:ci .
+          for p in pim4rd pim4r-cli pim4r-sim; do out=$(docker run --rm --entrypoint $p pim4r:ci -h); echo "${out%%$'\n'*}"; done
+
+  # The kernel tier: step 0's contracts with Linux's multicast
+  # forwarding, measured in network namespaces and kept as tests. Root.
+  # PIM4R_REQUIRE_ROOT makes a run without root fail rather than omit.
+  kernel:
+    name: kernel (root)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - name: tcpdump, for capture_test.rb
+        run: command -v tcpdump || (sudo apt-get update -qq && sudo apt-get install -y -qq tcpdump)
+      - name: The kernel's contracts, as root
+        run: |
+          uname -r
+          for f in $(find test/kernel -name '*_test.rb' | sort); do
+            sudo env "PATH=$PATH" PIM4R_REQUIRE_ROOT=1 bundle exec ruby -I. "$f" || exit 1
+          done
+
+  # Step 7b's fault matrix: each Fault catalog entry, sent by pim4r-sim
+  # to pim4rd in network namespaces, held to the RFC, and a control that
+  # each kind of message, valid, changes what a cell reads
+  # (docs/fault-matrix.md). Root, no FRR. About 4 minutes, so a job of
+  # its own beside the kernel tier's.
+  matrix:
+    name: fault matrix (root)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - name: pim4rd's column of the fault matrix, as root
+        run: sudo env "PATH=$PATH" PIM4R_REQUIRE_ROOT=1 bundle exec ruby -I. test/matrix/fault_matrix_test.rb
+
+  # The interop tier: the wire checks against FRR's pimd, natively, in
+  # network namespaces. Root. PIM4R_REQUIRE_FRR makes a run that cannot
+  # start FRR fail rather than omit. Step 2's Hello check is the first;
+  # step 3b's Join/Prune check, FRR's Joins to our Tree, the second;
+  # step 3c's upstream check, our Tree's Joins to FRR, the third; step
+  # 3d's Register check, both ways, the fourth; step 3e's Assert check,
+  # both ways, the fifth. Step 4f's is pim4rd itself: its adjacency, its
+  # goodbye, and a static join that reaches FRR once a route comes. Step
+  # 4i's are the mixed-vendor forwarding tests: section 3's phases with
+  # FRR as the RP, then as the DR, and an Assert between pim4rd and FRR
+  # (docs/mixed-vendor.md). Step 5c's is the BSR's: Bootstrap and
+  # C-RP-Adv both ways, each side elected in turn (docs/bsr.md). Step
+  # 5d's is RP failover through FRR's BSR, a graceful stop and a crash;
+  # the crash waits out the RP's 150 s holdtime, so the job takes about
+  # 13 minutes.
+  interop:
+    name: interop (root, FRR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq frr iproute2 ethtool
+      # Ubuntu enforces an AppArmor profile for pimd that allows only
+      # FRR's default paths, so pimd cannot run under the lab's
+      # pathspace. The runner is thrown away after the job. As bfd4r's CI
+      # does for bfdd.
+      - name: Unload the pimd AppArmor profile
+        run: |
+          if [ -f /etc/apparmor.d/pimd ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/pimd
+            echo "pimd profile unloaded"
+          fi
+          sudo grep '^pimd ' /sys/kernel/security/apparmor/profiles || echo "pimd not confined"
+      - name: The Hello wire check, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/hello_wire_test.rb
+      - name: The Join/Prune wire check, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/join_prune_wire_test.rb
+      - name: The upstream wire check, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/upstream_wire_test.rb
+      - name: The Register wire check, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/register_wire_test.rb
+      - name: The Assert wire check, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/assert_wire_test.rb
+      - name: pim4rd against FRR, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/daemon_test.rb
+      - name: The BSR wire check, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/bsr_wire_test.rb
+      - name: Mixed-vendor forwarding, section 3's phases, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/forwarding_test.rb
+      - name: Mixed-vendor forwarding, an Assert, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/mixed_assert_test.rb
+      - name: Mixed-vendor forwarding, RP failover through FRR's BSR, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/rp_failover_test.rb
+      # What FRR this job ran (routescope protocol-conventions.md,
+      # amendment 1's rule 5): native FRR's version, and any FRR image
+      # with its digest. Images stay named by tag.
+      - name: FRR that ran
+        if: always()
+        run: |
+          docker images --digests --format '{{.Repository}}:{{.Tag}} {{.Digest}}' 2>/dev/null | grep -i frr || echo "no FRR image"
+          dpkg-query -W -f='native frr ${Version}\n' frr 2>/dev/null || echo "no native FRR"
+      # A failed mixed-vendor test keeps its pim4rds' logs, in
+      # /tmp/pim4r-mixed* (test/interop/pim4rds.rb), root's. They go with
+      # the run, so a loss seen only here can be read.
+      - name: The pim4rd logs of a failed test
+        if: failure()
+        run: sudo chmod -R a+rX /tmp/pim4r-mixed* 2>/dev/null || echo "no logs kept"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pim4rd-logs
+          path: /tmp/pim4r-mixed*/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The unit tier. Branch protection requires each of ruby 3.2 to 4.0
+  # on master and develop-pim4r.
+  ruby:
+    name: ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Quote versions: unquoted, YAML reads 4.0 as the number 4.
+        # From the gemspec's required_ruby_version, 3.2, to the newest.
+        ruby: ['3.2', '3.3', '3.4', '4.0']
+        experimental: [false]
+        include:
+          - ruby: head
+            experimental: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - name: Unit tests
+        run: bundle exec ruby test/run_unit.rb
+      - name: Unit tests with frozen string literals
+        # Catches code that mutates a string literal before Ruby freezes them.
+        run: bundle exec ruby --enable-frozen-string-literal test/run_unit.rb
+      - name: Functional tests (routers on an in-memory network, on a manual clock)
+        # The property test's ten seeds take about 80 s of CPU
+        # (docs/functional.md).
+        run: bundle exec ruby test/run_functional.rb
+        timeout-minutes: 6
+      - name: Each unit test file alone
+        # Catches a source file that uses a class it does not require,
+        # which the whole suite hides by loading everything.
+        run: |
+          for f in $(find test/unit -name '*_test.rb' | sort); do
+            bundle exec ruby -I. "$f" > /tmp/alone.log 2>&1 || { echo "$f fails alone"; cat /tmp/alone.log; exit 1; }
+          done

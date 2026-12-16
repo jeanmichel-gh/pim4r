@@ -1,0 +1,40 @@
+PIMv2, Hello, length 56
+PIMv2, Hello, length 56
+PIMv2, Hello, length 34
+PIMv2, Hello, length 56
+PIMv2, Hello, length 56
+PIMv2, Join / Prune, length 34
+PIMv2, Bootstrap, length 14
+PIMv2, Candidate RP Advertisement, length 22
+PIMv2, Bootstrap, length 14
+PIMv2, Bootstrap, length 36
+PIMv2, Bootstrap, length 36
+PIMv2, Candidate RP Advertisement, length 22
+PIMv2, Register, length 48
+PIMv2, Join / Prune, length 34
+PIMv2, Register, length 48
+PIMv2, Register Stop, length 18
+PIMv2, Candidate RP Advertisement, length 22
+PIMv2, Candidate RP Advertisement, length 22
+PIMv2, Bootstrap, length 36
+PIMv2, Bootstrap, length 36
+PIMv2, Candidate RP Advertisement, length 22
+PIMv2, Bootstrap, length 36
+PIMv2, Bootstrap, length 36
+PIMv2, Register, length 28
+PIMv2, Register Stop, length 18
+PIMv2, Candidate RP Advertisement, length 22
+PIMv2, Candidate RP Advertisement, length 22
+PIMv2, Register, length 28
+PIMv2, Register Stop, length 18
+PIMv2, Candidate RP Advertisement, length 22
+PIMv2, Register, length 28
+PIMv2, Register Stop, length 18
+PIMv2, Hello, length 34
+PIMv2, Hello, length 74
+PIMv2, Hello, length 74
+PIMv2, Candidate RP Advertisement, length 22
+PIMv2, Register, length 28
+PIMv2, Register Stop, length 18
+PIMv2, Candidate RP Advertisement, length 22
+PIMv2, Candidate RP Advertisement, length 22

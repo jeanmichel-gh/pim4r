@@ -1,0 +1,15 @@
+1.1.1.1 via 10.0.60.1 dev wo proto 89 metric 10 
+2.2.2.2 via 10.0.60.1 dev wo proto 89 metric 10 
+10.0.12.0/24 via 10.0.60.1 dev wo proto 89 metric 10 
+10.0.12.0/24 via 10.0.60.1 dev wo proto 187 metric 22 
+10.0.13.0/24 via 10.0.60.1 dev wo proto 89 metric 10 
+10.0.13.0/24 via 10.0.60.1 dev wo proto 187 metric 22 
+10.0.23.0/24 via 10.0.60.1 dev wo proto 89 metric 10 
+10.0.23.0/24 via 10.0.60.1 dev wo proto 187 metric 22 
+10.0.60.0/24 dev wo proto 2 scope 253 src 10.0.60.2 
+10.0.60.0/24 via 10.0.60.1 dev wo proto 187 metric 22 
+10.0.95.0/24 via 10.0.60.1 dev wo proto 187 metric 22 
+10.0.96.0/24 via 10.0.60.1 dev wo proto 89 metric 10 
+10.0.98.0/24 via 10.0.60.1 dev wo proto 89 metric 10 
+10.0.99.0/24 via 10.0.60.1 dev wo proto 89 metric 10 
+10.0.99.0/24 via 10.0.60.1 dev wo proto 187 metric 22 

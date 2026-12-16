@@ -1,0 +1,31 @@
+{
+  "pim4rd": {
+    "date": "2026-12-16",
+    "kernel": "7.0.0-43-generic",
+    "versions": "pim4r 0.1.0, Ruby 3.3.8",
+    "cells": {
+      "bad_checksum": "bad_checksum, discarded; state unchanged",
+      "register_checksum_whole": "register_checksum_whole; state unchanged; Register-Stop sent",
+      "bad_version": "bad_version, discarded; state unchanged",
+      "unknown_type": "unknown_type, discarded; state unchanged",
+      "wrong_destination": "wrong_destination, discarded; state unchanged",
+      "bad_length": "bad_length, discarded; state unchanged",
+      "option_overrun": "bad_length; state changed",
+      "not_a_neighbor": "not_a_neighbor, discarded; state unchanged",
+      "rp_mismatch": "rp_mismatch; state unchanged",
+      "register_not_for_me": "no finding; state unchanged",
+      "register_not_rp": "register_not_rp; state unchanged; Register-Stop sent",
+      "ssm_shared_tree": "ssm_shared_tree; state unchanged",
+      "ssm_register": "ssm_register; state unchanged; Register-Stop sent",
+      "too_many_prunes": "too_many_prunes; state unchanged",
+      "deprecated_option": "deprecated_option; state changed",
+      "border_bit": "border_bit; state unchanged; Register-Stop sent",
+      "bad_source_mask": "bad_source_mask, discarded; state unchanged",
+      "wildcard_without_rpt": "wildcard_without_rpt; state unchanged",
+      "mixed_families": "mixed_families; state unchanged",
+      "undefined_combination": "undefined_combination; state unchanged",
+      "null_register_checksum": "null_register_checksum, discarded; state unchanged",
+      "crp_no_prefix": "crp_no_prefix; state changed"
+    }
+  }
+}

@@ -12,5 +12,9 @@ The design is routescope's `docs/design/pim-sm.md`, approved
 2026-12-08, with `docs/design/igmp.md` for IGMP. It is built to
 routescope's `docs/design/protocol-conventions.md`.
 
+The `Dockerfile` builds the images routescope's labs run: `pim4r`,
+with pim4rd, pim4r-cli and pim4r-sim, and `pim4r-capture`, the
+capture helper (`docker build --target capture`).
+
 PIM-SM is built on the `develop-pim4r` branch, merged into `master`
 when its first version is done. `CLAUDE.md`, "Branches", says how.

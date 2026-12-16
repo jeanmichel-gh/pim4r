@@ -38,6 +38,15 @@ pim4r is built on a long-lived `develop-pim4r` branch, as rip4r and
 eigrp4r are (routescope `docs/design/develop-branch.md`, approved
 2026-12-14).
 
+**Only the merge target differs.** A topic into `develop-pim4r` meets
+every rule a topic into `master` meets in the other protocol
+repositories (the owner, 2026-12-14): a `claude/<topic>` branch and a
+pull request; one commit per topic, with its tests and documents; the
+full suite run and CI green before merging; a fix with a test that
+failed before it; `protocol-conventions.md` and its interop stages;
+merge commits, never a squash. Nothing is relaxed because the branch
+is not `master`.
+
 - `master` holds what the other repositories may use: routescope's
   pins, vm-update, `:latest` images. `develop-pim4r` holds PIM-SM while
   it is built. It was cut from `master`'s first commit.
@@ -110,37 +119,138 @@ pim/version.rb      PIM::VERSION
 pim/codec.rb        PIM::Codec: the field helpers and the checksum
 pim/address.rb      the encoded unicast, group and source addresses
                     (RFC 7761 4.9.1)
-pim/message.rb      PIM::Message: the header and the registry of types
-                    (4.9)
-pim/hello.rb        Hello and its options (4.9.2)
-pim/...             one file per message type: Register, Register-Stop,
-                    Join/Prune, Assert, Bootstrap, C-RP-Adv
+pim/message.rb      PIM::Message: the header, the checksum, the registry
+                    of types (4.9), and Message::Unknown
+pim/option.rb       PIM::Option: Hello's options (4.9.2)
+pim/hello.rb, register.rb, register_stop.rb, join_prune.rb,
+pim/bootstrap.rb, assert.rb, candidate_rp_adv.rb
+                    one file per message type: Join/Prune's group sets,
+                    Bootstrap's ranges and RPs (RFC 5059 4.1), C-RP-Adv
+                    (RFC 5059 4.2)
 pim/validation.rb   PIM::Validation: the receive rules, by finding
-pim/neighbors.rb    PIM::Neighbors: Hellos and the DR (4.3)
-pim/tree/           PIM::Tree: the nine machines and the macros
+pim/neighbors.rb    PIM::Neighbors: one interface's Hellos, neighbors, DR
+                    and LAN Prune Delay (4.3), on a manual clock
+pim/tree.rb         PIM::Tree: the Tree Information Base (4.1), what
+                    a Join/Prune does to it, its timers, the macros of
+                    4.1.5, RPF', and the Join/Prunes it sends upstream;
+                    the DR's Registers and the RP's answer (4.4), the
+                    Asserts (4.6), and 4.2's data rules: the Keepalive
+                    Timer, Update_SPTbit, the RPF check with
+                    CheckSwitchToSpt, the Assert a packet starts, and
+                    the olist it is forwarded on
+pim/tree/           the machines Tree holds: downstream.rb, Figures 2
+                    to 4 (4.5.1 to 4.5.3); upstream.rb, Figures 5 to 7
+                    (4.5.4 to 4.5.7); register.rb, Figure 1 (4.4.1) and
+                    the Keepalive Timer; assert.rb, Figures 8 and 9
+                    (4.6.1, 4.6.2), the assert metric (4.6.3) and the
+                    yield of a router whose metric is unavailable
+pim/mrib.rb         PIM::Mrib: the unicast routes RPF follows, static
+pim/netlink.rb      PIM::Netlink: the kernel's routes, nexthop objects
+                    and links read over rtnetlink; its Monitor hears
+                    their changes
+pim/kernel_mrib.rb  PIM::KernelMrib: the MRIB from the kernel's route,
+                    the producer's preference and metric, and the
+                    choice among equal-cost next hops
+pim/producers.rb    PIM::Producers: the selected route's metric from
+                    ospfd's and isis4rd's APIs
 pim/rp_set.rb       PIM::RpSet: static RPs, the BSR's set, the hash (4.7)
-pim/bsr.rb          PIM::Bsr (RFC 5059)
-pim/mroute.rb       PIM::Mroute: the kernel's VIF and MFC structures
+pim/ssm.rb          PIM::Ssm: the SSM range (4.8)
+pim/bsr.rb          PIM::Bsr (RFC 5059, docs/bsr.md): the election, the
+                    RP-Set at the BSR and at every router, the C-RP
+pim/mroute.rb       PIM::Mroute: the multicast routing socket's options,
+                    its VIF and MFC structures, the upcalls and the
+                    counters (linux/mroute.h)
 pim/fault.rb        PIM::Fault: the catalog of crafted messages
+pim/behaviour.rb    PIM::Behaviour: a neighbor that misbehaves over
+                    time, a Daemon::Core inside
 pim/behaviour.rb    PIM::Behaviour: neighbors that misbehave over time
-pim/runtime/        the clock and the scheduler, as bfd4r's
-pim/daemon/         pim4rd and pim4r-cli
-pim/sim/            pim4r-sim
+pim/runtime/        the clock, as ldp4r's: MonotonicClock and ManualClock
+pim/logging.rb      PIM::Logging: log lines to a file or standard output
+pim/daemon/         pim4rd and pim4r-cli (docs/daemon.md): config.rb, the
+                    file; core.rb, Neighbors per interface, one Tree, the
+                    MRIB, the events and the kernel's entries; io.rb,
+                    the raw sockets; kernel.rb, the kernel's multicast
+                    forwarding, its VIFs, entries and upcalls;
+                    deliver.rb, a packet sent out of an interface as it
+                    is; runner.rb, the one thread; api.rb, the JSON-lines
+                    API; events.rb; server.rb, the program; client.rb
+                    and cli.rb, pim4r-cli
+pim/sim/            pim4r-sim (docs/sim.md): injector.rb, the neighbor and
+                    the actions; http.rb, the API; config.rb, its file;
+                    server.rb, the program
+pim/capture.rb      pim4r capture (docs/capture.md): its options, tcpdump,
+                    one JSON line per frame; not loaded by pim4r.rb
+pim/capture/        field.rb, a field's shape; pcap.rb, the pcap reader;
+                    frame.rb, Ethernet or Linux cooked, IPv4 or IPv6;
+                    dissect.rb, PIM walked from its octets
 igmp/               IGMP, after PIM-SM's step 5 (igmp.md)
-exe/                the programs
+exe/                the programs: pim4rd, pim4r-cli, pim4r-sim, pim4r (capture)
+Dockerfile          the images routescope builds: pim4r (pim4rd, pim4r-cli,
+                    pim4r-sim) and, with --target capture, pim4r-capture;
+                    --target test runs the unit tier
 test/unit/          the unit tier: one test file per source file
 test/unit/docs/     tests that hold docs/ to the code
-test/functional/    the functional tier: programs in one process
-test/interop/       the interop tier: against FRR's pimd, root
-test/kernel/        step 0's measurements of the kernel, root
-test/support/       helpers for the tests
-test/fixtures/      captures of FRR's pimd
-docs/               building-objects.md, then daemon.md, sim.md,
-                    capture.md, fault-matrix.md
+test/functional/    the functional tier: programs in one process;
+                    section_three_test.rb, RFC 7761 section 3 on Net;
+                    bsr_election_test.rb, a BSR election on CoreNet;
+                    property_test.rb, the property on random topologies
+test/interop/       the interop tier: against FRR's pimd, root. lab.rb
+                    runs FRR natively or from its image; hello_peer.rb
+                    is our side, Neighbors and Tree on a raw socket;
+                    daemon_test.rb runs exe/pim4rd itself
+test/kernel/        step 0's measurements of the kernel, root, kept as
+                    tests; mroute_agent.rb, mrib_agent.rb, send.rb,
+                    receive.rb, register_send.rb and flood.rb are their
+                    tools in each namespace; forwarding_test.rb runs
+                    three pim4rds through the kernel; capture_test.rb
+                    runs pim4r capture on a veth, with pim_send.rb
+                    sending PIM from the other end; sim_test.rb runs
+                    pim4r-sim against pim4rd
+test/matrix/        fault_matrix_test.rb, pim4rd's column of the fault
+                    matrix, root (docs/fault-matrix.md)
+test/support/       helpers for the tests; netns.rb, the kernel tier's
+                    namespaces; net.rb, Net: routers, each a
+                    Tree and its Neighbors, on LANs in memory, on a
+                    manual clock, every message encoded and parsed;
+                    core_net.rb, CoreNet: the same with pim4rd's Cores,
+                    for the BSR; routes.rb, their unicast routes;
+                    fault_matrix.rb, the matrix's cells and document
+test/fixtures/      captures of FRR's pimd and pim6d, tcpdump's line for
+                    each packet (*.tcpdump.txt), and record-frr.sh,
+                    which records them; frr-routes/, FRR's route table
+                    with OSPF, IS-IS, connected and static routes, and
+                    record.sh; producers/, FRR's assert metrics beside
+                    ospfd's and isisd's routes one hop on, and record.sh
+docs/               building-objects.md; kernel.md, step 0's
+                    measurements; daemon.md, pim4rd and pim4r-cli;
+                    capture.md; mixed-vendor.md, the tests with FRR;
+                    bsr.md, the Bootstrap Router; fault.md, the
+                    fault catalog; behaviour.md, the behaviours;
+                    functional.md, the functional tier; sim.md,
+                    pim4r-sim; fault-matrix.md and fault-matrix.json,
+                    generated by test/matrix
 ```
 
 ## Conventions
 
+- **The codec follows bgp4r's and ospfv2's practices, in code and in
+  tests, as every protocol repository does** (the owner, 2026-12-14:
+  "all parsing encoding (aka codec) needs to follow bgp4r ospf4r etc
+  ... practices for code, tests ( unit, fonctional, interop ... )", and
+  "I want all protocols to follow the same guidelines and be
+  consistent"). That is routescope's
+  `docs/design/protocol-conventions.md`:
+  - every class is built four ways and has `encode`, `to_hash`, `to_s`
+    and `to_shex`, a private `parse`, and no `to_json`;
+  - `validation.rb` holds the receive rules and the receive policies;
+  - the tests come in the same tiers, named the same: `test/unit`,
+    `test/functional`, `test/interop` against FRR in network
+    namespaces, and `test/lab`;
+  - a wire check against FRR's `pimd` is in `test/interop` and
+    required in CI for each step that adds messages, from step 2 on.
+
+  `test/unit/to_hash_catalog_test.rb` holds every codec class to the
+  first point.
 - **Building and encoding are never validated, and that is a feature.**
   This library is for negative testing. It must put on the wire any
   version, type, checksum, address family, mask or option, so a real
@@ -155,6 +265,20 @@ docs/               building-objects.md, then daemon.md, sim.md,
 - **Keep what you cannot read, and write it back.** An unknown type,
   option or address family is kept with its octets. A length that lies
   is kept as it came. `encode` gives back what arrived, byte for byte.
+  - An object read alone, or copied, keeps every octet it is given,
+    past its own length too, as `extra`, and writes them back; `extra`
+    is in `to_hash` and builds back. A container hands each part only
+    its own octets. A Hello's last fragment of fewer than four octets
+    is an option of type `nil`, and builds back from its hash.
+  - A length or count the codec works out must fit its field, or
+    `encode` raises: an option's length, Num groups, the joined and
+    pruned counts, RP Count and Frag RP Cnt, Prefix Count. Cut to the
+    field's width it would be another value. One given explicitly is
+    sent as given.
+  - The catalog test compares octets every way in, and inside each
+    container: an address in an option, a message or a group set, an
+    option in a Hello, a group set in a Join/Prune, an RP in a range,
+    a range in a Bootstrap.
 - **The checksum** (`pim-sm.md`, "The checksum's contract"): `encode`
   is the one way to bytes and takes `src:` and `dst:`. A checksum given
   or parsed is written as it is. Over IPv4 a missing one is computed
@@ -175,6 +299,13 @@ docs/               building-objects.md, then daemon.md, sim.md,
   A test finds the classes in the code and fails on one without.
 - **Tests check round trips** against real captures where there is one.
   One test file per source file, with the same name and `_test.rb`.
+  Each test file passes alone, and CI runs each alone: a source file
+  requires every file whose class it uses.
+- **Where RFC 7761 or 5059 is silent, or a peer departs from it**,
+  follow what a peer was measured to send, and say so in a comment
+  where the code is. Each such case today: `Neighbors` leaves another
+  family's addresses out of a neighbor's Address List, since FRR
+  10.7.1's IPv4 Hello lists its IPv6 addresses.
 - **Every Validation rule has a test named for it.** A test fails on a
   rule without one.
 - **Runtime gems: none.** `json`, `socket`, `ipaddr` and `yaml` ship
@@ -221,6 +352,35 @@ From the design (`pim-sm.md`, "What exists" and "The daemon"):
   in a namespace fails with `EADDRINUSE`. So `pim4rd` cannot share a
   namespace's table with FRR's `pimd`, and IGMP's router side lives in
   `pim4rd`.
+- Measured on Linux 7.0, 2026-12-14, and kept as tests in
+  `test/kernel/`; `docs/kernel.md` is the record:
+  - the packet that made a `NOCACHE` waits in the kernel's queue and
+    goes out when its entry goes in; `WHOLEPKT` names the register
+    VIF;
+  - **a Register at the RP:** Linux decapsulates it itself onto
+    `pimreg`, never a Null-Register. It makes none of 4.4.2's checks,
+    and forwards before `pim4rd` reads the copy. So `pim4rd` gives the
+    kernel no entry that forwards from `pimreg`, and sends a Register's
+    packet itself once `Tree` has checked it (4g);
+  - **the switch to the SPT:** `WRONGVIF`, with `MRT_ASSERT` and
+    `MRT_PIM` on, names the VIF a packet came in on. Its 3 s are a rate
+    limit, not a bound: downstream packets can take every window. One
+    naming `RPF_interface(S)` goes through `Update_SPTbit`. `pim4rd`
+    sets `MRT_PIM` to `IGMPMSG_WRVIFWHOLE` and sends that packet on
+    itself; its test shows the RP tree delivering while the switch
+    waits (4g);
+  - **the MRIB** (2026-12-15): the kernel gives the route, its next hops
+    and its producer, never the producer's metric (zebra writes
+    priority 20 for every route). Preference comes from a table by
+    `rtm_protocol`, FRR's distances by default; the metric from the
+    producer's API, `Producers`: ospfd's cost, or an ext2 route's
+    type-2 cost; isisd's metric at Level 1, else Level 2. These match
+    FRR's assert metrics for the same routes. Among equal-cost next
+    hops, the highest address that is a PIM neighbor. With an
+    unavailable preference or metric, `Tree` sends no Assert and no
+    AssertCancel for that entry. It yields to a valid Assert on that
+    interface alone, and answers a `MribUnavailable` for each case
+    (`docs/kernel.md`).
 - Three contracts with the kernel are measured in step 0 before the
   daemon is built: a Register at the RP, the first native packet in
   the switch to the SPT, and the MRIB's preference and metric. The SPT
@@ -270,10 +430,45 @@ repository:
 ```sh
 bundle exec ruby test/run_unit.rb
 bundle exec ruby --enable-frozen-string-literal test/run_unit.rb
+for f in $(find test/unit -name '*_test.rb'); do bundle exec ruby -I. "$f" > /dev/null || echo "$f"; done
+bundle exec ruby test/run_functional.rb
 ```
 
-The interop tier comes with step 2. A case there omits without FRR
-unless `PIM4R_REQUIRE_FRR` is set; CI sets it.
+The interop tier, as root:
+
+```sh
+sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/hello_wire_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/join_prune_wire_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/upstream_wire_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/register_wire_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/assert_wire_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/daemon_test.rb
+```
+
+The kernel tier, as root:
+
+```sh
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/mroute_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/register_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/wrong_vif_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/mrib_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/deliver_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/forwarding_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/capture_test.rb
+```
+
+`forwarding_test.rb` needs `ethtool` and `tc`'s netem;
+`capture_test.rb` needs tcpdump.
+
+On ospflab, run them under the VM's lock, as a gate:
+`~/routescope/tools/vm-lock shared "pim4r wire checks" -- sudo env ...`.
+
+A case there omits without root or FRR unless `PIM4R_REQUIRE_FRR=1`;
+CI sets it. `test/interop/lab.rb` runs FRR's `pimd` natively when it
+can, as CI does with the runner's package. Where AppArmor confines the
+native `pimd`, as on ospflab, it runs `quay.io/frrouting/frr:10.7.1`
+in a container instead. `PIM4R_FRR=native` or `image` picks one, and
+`PIM4R_FRR_IMAGE` another image.
 
 ## Rules for agents
 
@@ -290,9 +485,13 @@ unless `PIM4R_REQUIRE_FRR` is set; CI sets it.
 - Nothing is merged without the owner's explicit word.
 - Larger work starts with a design in routescope's `docs/design/`,
   approved by the owner before any code.
+- Update a topic branch by rebasing on `origin/develop-pim4r` and
+  pushing with `--force-with-lease`. Do not merge `develop-pim4r` into
+  it.
 - Cite the RFC section in a comment when you write wire format logic.
   Open the RFC and check the section against its text. Never cite from
-  memory. The RFCs are in routescope's `specs/rfc/`.
+  memory. The RFCs are in routescope's `specs/rfc/`, with their errata
+  in `specs/errata/`.
 - Measure rather than recall: what a router sends, what tcpdump prints,
   what the kernel answers.
 - Work out what the code was built to do before concluding it is
@@ -354,14 +553,15 @@ joins.
 
 | Step | Status |
 | --- | --- |
-| 0. The kernel's contracts, measured in namespaces, each script kept as a test | Not started |
-| 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Not started |
-| 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Not started |
-| 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | Not started |
-| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | Not started |
-| 5. `Bsr`; its wire check and RP failover with FRR's BSR | Not started |
-| 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
-| 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
+| 0. The kernel's contracts, measured in namespaces, each script kept as a test | In parts, with step 4's: the controller, the VIFs, `NOCACHE`, an MFC entry and `WHOLEPKT`, #12; a Register at the RP and the upcall for the SPT switch, #13; what a netlink route carries, FRR's distances and its equal-cost choice, #14; the producers' metrics against FRR's assert metrics, #15; on the wire with step 4's mixed-vendor assert test |
+| 1. The codec: the header, every message and option, encoded addresses, both checksums, `Validation`, the `to_hash` catalog, `docs/building-objects.md` | Built, #1 |
+| 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
+| 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
+| 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18; 4h `pim4r capture`, `docs/capture.md`, #19; 4i the mixed-vendor tests with FRR, `docs/mixed-vendor.md` |
+| 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR, #22; 5c the wire check both ways against FRR, #23; 5d RP failover through FRR's BSR, `docs/mixed-vendor.md`, #24 |
+| 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md`, #27 |
+| 7. `pim4r-sim` and the fault matrix against `pim4rd` | Built, #28: 7a `pim4r-sim`, `docs/sim.md`; 7b the fault matrix against `pim4rd`, `docs/fault-matrix.md` |
+| 8. routescope: the integration, then a pull request per view | In parts: 8a the image, `pim4r` and `pim4r-capture`, here; 8b `develop-pim4r` into `master`; 8c routescope's pin, checkout and images; the views after |
 | `develop-pim4r` into `master` | After step 7 |
 | 8. routescope: the integration, then its views | Waits for the merge into `master` |
 | 9. pim-lab and pim-frr | Not started |
@@ -374,3 +574,200 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
 ### The develop-pim4r branch, as it goes
 
 - 2026-12-14: `develop-pim4r` cut from `master`'s first commit.
+- 2026-12-14: step 1, the codec, opened as #1 into `develop-pim4r`;
+  merged the same day, its push run green.
+- 2026-12-14: step 2, `Neighbors` and the Hello wire check, opened as
+  #3 into `develop-pim4r`; merged the same day.
+- 2026-12-14: #4, the `to_hash` catalog built all four ways, from a
+  check of step 1 against bgp4r's practices; merged the same day.
+  `develop-pim4r`'s push run with both, the FRR interop job included,
+  was green.
+- 2026-12-14: step 3a, `RpSet` and `Ssm`, opened as #5.
+- 2026-12-14: #6, the consistency of the codec, tests and this file
+  with the other protocol repositories, opened. #5 and #6 merged the
+  same day, with the owner's word; `develop-pim4r`'s push run green,
+  the FRR interop job included.
+- 2026-12-14: step 3b, `Tree` with the downstream machines and the
+  macros, and the Join/Prune wire check, opened as #7; merged the same
+  day, with the owner's word; `develop-pim4r`'s push run green.
+- 2026-12-14: step 3c, the upstream machines, RPF' on a static `Mrib`,
+  and the upstream wire check, opened as #8; merged the same day, with
+  the owner's word; `develop-pim4r`'s push run green.
+- 2026-12-14: step 3d, the Register machine, the RP's answer to a
+  Register with erratum 5342, the Keepalive Timer from data, and the
+  Register wire check both ways, opened as #9; merged the same day,
+  with the owner's word; `develop-pim4r`'s push run green.
+- 2026-12-14: step 3e, the (S,G) and (*,G) Assert machines, the assert
+  macros and metrics, Update_SPTbit and 4.2's data-triggered Assert,
+  and the Assert wire check both ways, opened as #10; merged the same
+  day, with the owner's word; `develop-pim4r`'s push run green.
+- 2026-12-14: step 3f, CheckSwitchToSpt, the forwarding decision of
+  4.2, a policy that may change at run time, and section 3 as the
+  first functional tests, on `Net`, opened as #11. It adds no message,
+  so no wire check: the SPT switch with FRR upstream is step 4's
+  mixed-vendor forwarding test. Merged as 99769ce, with the owner's
+  word; `develop-pim4r`'s push run green.
+- 2026-12-14: step 4, in parts, each merged once its CI is green (the
+  owner's word). Step 0's measurements come first in it, as the
+  design asks. 4a, `PIM::Mroute` and the kernel tier with its first
+  test, opened as #12. Its first CI run failed: GitHub's runner sets
+  `rp_filter` 2, loose reverse-path filtering, which new namespaces
+  inherit; `Netns` now sets 0.
+- 2026-12-14: 4b, step 0's first two contracts, a Register at the RP
+  and the upcall for a packet on the wrong VIF, measured and kept as
+  tests, with `docs/kernel.md`, opened as #13. Amended after review:
+  Linux makes none of 4.4.2's checks, so admitting a Register is the
+  daemon's requirement; the wrong-VIF 3 s are a rate limit, not a
+  bound on the switch.
+- 2026-12-15: 4b merged as 4891b66. 4c, the MRIB adapter from the
+  kernel: `PIM::Netlink` and `PIM::KernelMrib`, step 0's MRIB
+  measurement and FRR's route table as a fixture, opened as #14. The
+  producers' metrics, the check against FRR's Asserts and `Tree`'s
+  handling of an unavailable field come next.
+- 2026-12-15: 4c merged as bf731f0, with ospfd's protocol 89 added to
+  the preferences before the merge. 4d, `PIM::Producers`: the metric
+  from ospfd's and isis4rd's APIs, held to FRR's assert metrics in a
+  recorded lab, opened as #15. FRR sent no Assert on the wire there; the
+  mixed-vendor assert test checks it.
+- 2026-12-15: 4d merged as 752dc2b. 4e: `Tree` takes an unavailable
+  preference or metric as the design says. It sends no Assert or
+  AssertCancel, yields to a valid Assert on that interface alone, and
+  answers a `MribUnavailable`; opened as #16.
+- 2026-12-15: 4e merged as 1cf9a43, after its interop peer's connected
+  routes were given preference and metric 0. 4f: `pim4rd` and
+  `pim4r-cli`, the protocol without the kernel's forwarding: the file,
+  a raw socket per interface, `Neighbors` and `Tree` on one thread,
+  `KernelMrib` following the route monitor, the JSON-lines API and its
+  events; checked against FRR, with an adjacency, the goodbye and a
+  static SSM join; opened as #17. The rest of step 4 is 4g, the kernel's
+  forwarding with the Register checks at the RP and delivery while the
+  SPT switch waits; 4h, `pim4r capture`; 4i, the mixed-vendor tests.
+- 2026-12-15: 4f merged as f7836a3, with the owner's word. 4g: the
+  kernel's forwarding. A VIF per interface and the register VIF; an
+  entry per (S,G) as `Tree#forwarding` says, set again after each
+  change; the RP forwards a Register's packet itself after `Tree`'s
+  checks, and no entry forwards from `pimreg`; a packet on a wrong VIF
+  comes up whole and is sent on when it starts the source tree; the
+  counters keep the Keepalive Timers; `show.mfc`. Three `pim4rd`s in
+  namespaces lose and double no packet across both switches, forward
+  no Register 4.4.2 refuses, and deliver on the RP tree while a flood
+  holds the switch back; opened as #18.
+- 2026-12-15: 4g merged as 4f2d6c3, with the owner's word. 4h:
+  `pim4r capture --protocol pim`, PIM dissected for routescope's packet
+  pane as ldp4r's helper does, held to tcpdump's line for every packet
+  FRR sent in the fixtures, and run live on a veth and on `any`;
+  `--protocol igmp` refused until IGMP is built, and the image left to
+  step 8; opened as #19.
+- 2026-12-15: 4h merged as dadbcc3, with the owner's word. 4i: the
+  mixed-vendor tests, `pim4rd` and FRR's pimd through the kernel.
+  Section 3's phases with FRR as the RP and as the DR, and an Assert
+  won by each (`docs/mixed-vendor.md`). They found three things in
+  `pim4rd`, fixed with tests: a Register handled before its native
+  packet's upcall at the RP, so upcalls now come first; a receiver
+  joining while S sent waited up to 10 s for the kernel's unresolved
+  entry, which `Core` now lets go; and `rpf_missing` said "no route"
+  when only the state had gone. FRR 10.7.1 does not forward the first
+  Register's packet, can wait up to 31 s for its SPT bit, and keeps
+  forwarding as a sparse-mode Assert loser; the tests allow for each.
+- 2026-12-15: 4i merged as 0acedb0, with the owner's word; step 4 is
+  done. Step 5 is in four parts: 5a `Bsr` on its own, 5b `pim4rd`'s
+  BSR, 5c the wire check both ways against FRR, 5d RP failover with
+  FRR's BSR. 5a: RFC 5059 for the global zone, both machines, Store
+  RP-Set with fragments, the C-RP-Set and holdtime 0 at the BSR, the
+  C-RP's backoffs, a new neighbor primed, and BS_Rand_Override; FRR's
+  recorded Bootstraps stored (`docs/bsr.md`).
+- 2026-12-15: 5a merged as 0989e96, with the owner's word. 5b:
+  `pim4rd`'s BSR. The file's `candidate_bsr` and `candidate_rp`;
+  Bootstraps and C-RP-Advs sent and read by Core; the RP-Set's changes
+  run `Tree`; a new neighbor primed; holdtime 0 on stop; `show.bsr`,
+  `expires_in` on `show.rp`, and the `bsr` and `rp` events. On
+  ospflab, three pim4rds learn the RP from the BSR, and a graceful stop
+  takes it away in 0.24 s (`test/kernel/bsr_test.rb`).
+- 2026-12-15: 5b merged as cbbb83b, with the owner's word. 5c: the
+  wire check, `test/interop/bsr_wire_test.rb`, FRR elected and then
+  pim4rd, each reading the other's Bootstrap and C-RP-Adv. FRR 10.5.1
+  and 10.7.1 withdraw a C-RP with Prefix Count 0 and holdtime 0, which
+  RFC 5059 4.2 forbids; on the owner's answer, our BSR takes it as
+  every range of that RP withdrawn. FRR 10.7.1, a pending candidate at
+  a higher priority, stores the RP-Set of our lower Bootstrap, which
+  3.1.1 does not have it do.
+- 2026-12-16: 5c merged as 61be5e8, with the owner's word. 5d: RP
+  failover through FRR's BSR, `test/interop/rp_failover_test.rb`, with
+  the BSR kept alive. A graceful stop: D and L took FRR as RP 1.05 to
+  1.84 s after, with 3 packets lost. A crash: FRR's BSR kept the dead
+  RP until its 150 s holdtime ran out, and D and L moved 1.0 to 3.7 s
+  after. The interop job's timeout goes to 30 minutes.
+- 2026-12-16: 5d merged as 8534fa4, with the owner's word. Step 6 is
+  in three parts: 6a `Fault`, 6b `Behaviour`, 6c the functional tier
+  with the property test. 6a: `PIM::Fault`, 22 entries, one per
+  finding and `option_overrun`, each with its finding's action and
+  section from `Validation::RULES` (`docs/fault.md`).
+- 2026-12-16: 6b: `PIM::Behaviour`, the nine scripts of the design,
+  each a `Daemon::Core` inside whose sends it changes or adds to, run on
+  a LAN of Cores in `test/unit/behaviour_test.rb`. `Core#dr_priority`
+  for `dr_grab`. An assert winner must reach the RP off the LAN, or the
+  Core inside it joins on the LAN and the loser goes back to NoInfo
+  (4.6.2).
+- 2026-12-16: 6a and 6b merged as 8e46087 and 51a4108, with the owner's
+  word. 6c: `CoreNet`, Cores on LANs, and `Routes`, the unicast routes
+  of both harnesses; a BSR election across several hops; the property
+  test on random topologies (`docs/functional.md`). Found: a candidate
+  BSR does not refresh its RP-Set when its timer expires (5059 3.1.1),
+  so after a crash D and E had no RP for 4 s, between the old mappings'
+  holdtime and the new BSR's second Bootstrap; and an RP that never
+  switches to the SPT takes Registers for ever, even with nobody to
+  give them to (7761 4.4.2). Seed 25 found `Net`'s connected routes had
+  no metric, where `KernelMrib` gives 0: S's DR then took 4e's yield, and
+  duplicates stayed on a LAN where both trees arrive. Seed 38 found a
+  router on the RP tree alone that lost an (S,G) Assert and never pruned
+  S upstream: `Tree` ran (S,G,rpt) only for sources with other state;
+  the Assert's sources now count (7761 4.1.3, 4.5.6). Seed 38 then
+  loops every 4 s as the RFC has it: the RP's source tree crosses the
+  LAN of receivers that stay on the RP tree, and the winner's
+  AssertCancel (4.6.6 rule 8) hands S back to the RP tree, which
+  rejoins S through the LAN; `LOOPS` allows its duplicates, and whether
+  to break the loop is open. Each router ranks
+  equal-cost next hops at random, and half the seeds have section 3.6's
+  LAN, so an assert loser that forwards is caught. `Tree.addr`,
+  `Mrib#lookup` and `RpSet#rp` keep what they parsed: a seed took 41 s
+  of CPU, now 5.3 s.
+- 2026-12-16: 6c merged as bd1b7f8; `develop-pim4r`'s push run green.
+  Step 6 is built. 7a: `pim4r-sim`, one PIM neighbor driven over HTTP,
+  pim4rd's own Core on pim4rd's Runner and sockets, with the design's
+  eight actions and five reads (`docs/sim.md`). A Behaviour runs from
+  the start or adopts the running Core; a new candidacy starts the
+  neighbor again, since a Core's is its file's. Tested alone, beside a
+  Core on a LAN in memory, and against `exe/pim4rd` in namespaces.
+- 2026-12-16: 7b on the same branch: the fault matrix against `pim4rd`
+  (`docs/fault-matrix.md`), each entry sent by `pim4r-sim` to a fresh
+  `pim4rd` in namespaces, in a CI job of its own. All 22 cells agree
+  with the RFC. A second test holds the measure: each kind of message,
+  sent valid, changes what a cell reads. Recorded where the RFC is
+  silent: an Assert of one octet is discarded; a Hello whose option
+  overruns it is used; a C-RP-Adv with no prefix puts its RP in a BSR's
+  C-RP set for 224/4. A script may now act at once, `after: 0`, so a
+  neighbor can send no Hello of its own. #28's first run lost packets 5
+  to 10 in `forwarding_test.rb`'s FRR-as-RP case once; its rerun passed.
+- 2026-12-16: 7 merged as ec9ab96. Its push run lost packets 1 to 14 in
+  `rp_failover_test.rb`'s graceful stop, before the failure; a rerun
+  passed. The cause, captured on ospflab in 3 runs of 8: L took R as
+  RP(G) from B's Bootstrap before R did, so R dropped L's Join(*,G)
+  (RFC 7761 4.5.1, `rp_mismatch`) and stopped D's Registers with an
+  empty olist; L's periodic Join came 60 s later. The test now waits
+  for R to hold the Join (`docs/mixed-vendor.md`). The interop job
+  keeps a failed test's pim4rd logs with the run. The FRR-as-RP loss
+  of #28's first run is not explained: 15 runs on ospflab with FRR
+  10.5.1, CI's release, lost only packet 1.
+- 2026-12-16: #29 merged as 5183091; `develop-pim4r`'s push run
+  green. Step 8 is routescope's: first its integration, as rip4r's
+  (routescope #610), then a pull request per view. 8a here: the
+  `Dockerfile`, after rip4r's, with `pim4r` (pim4rd, pim4r-cli,
+  pim4r-sim) and `pim4r-capture`, and an `image` job in CI. On
+  ospflab, two pim4rd containers with `NET_ADMIN` and `NET_RAW` on a
+  Docker network became neighbors and elected a DR within 2 s. 8b is
+  `develop-pim4r` into `master`, so routescope can pin it (8c).
+- 2026-12-16: 8a merged as 8be23f6. Docker Hub refused CI's pull of
+  `ruby:4.0-slim` with a 429 on #30, and Google's mirror on the push
+  run after it; the image job now tries Docker Hub, Google's mirror
+  and AWS's mirror in turn, three rounds. 8b, `develop-pim4r` into
+  `master`, is #31.
