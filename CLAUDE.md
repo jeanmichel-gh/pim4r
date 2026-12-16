@@ -185,6 +185,9 @@ pim/capture/        field.rb, a field's shape; pcap.rb, the pcap reader;
                     dissect.rb, PIM walked from its octets
 igmp/               IGMP, after PIM-SM's step 5 (igmp.md)
 exe/                the programs: pim4rd, pim4r-cli, pim4r-sim, pim4r (capture)
+Dockerfile          the images routescope builds: pim4r (pim4rd, pim4r-cli,
+                    pim4r-sim) and, with --target capture, pim4r-capture;
+                    --target test runs the unit tier
 test/unit/          the unit tier: one test file per source file
 test/unit/docs/     tests that hold docs/ to the code
 test/functional/    the functional tier: programs in one process;
@@ -558,6 +561,7 @@ joins.
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR, #22; 5c the wire check both ways against FRR, #23; 5d RP failover through FRR's BSR, `docs/mixed-vendor.md`, #24 |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md`, #27 |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Built, #28: 7a `pim4r-sim`, `docs/sim.md`; 7b the fault matrix against `pim4rd`, `docs/fault-matrix.md` |
+| 8. routescope: the integration, then a pull request per view | In parts: 8a the image, `pim4r` and `pim4r-capture`, here; 8b `develop-pim4r` into `master`; 8c routescope's pin, checkout and images; the views after |
 | `develop-pim4r` into `master` | After step 7 |
 | 8. routescope: the integration, then its views | Waits for the merge into `master` |
 | 9. pim-lab and pim-frr | Not started |
@@ -754,3 +758,11 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   keeps a failed test's pim4rd logs with the run. The FRR-as-RP loss
   of #28's first run is not explained: 15 runs on ospflab with FRR
   10.5.1, CI's release, lost only packet 1.
+- 2026-12-16: #29 merged as 5183091; `develop-pim4r`'s push run
+  green. Step 8 is routescope's: first its integration, as rip4r's
+  (routescope #610), then a pull request per view. 8a here: the
+  `Dockerfile`, after rip4r's, with `pim4r` (pim4rd, pim4r-cli,
+  pim4r-sim) and `pim4r-capture`, and an `image` job in CI. On
+  ospflab, two pim4rd containers with `NET_ADMIN` and `NET_RAW` on a
+  Docker network became neighbors and elected a DR within 2 s. 8b is
+  `develop-pim4r` into `master`, so routescope can pin it (8c).
