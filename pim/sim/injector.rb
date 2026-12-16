@@ -488,7 +488,7 @@ module PIM
 
       def behaviour(name, core, b)
         opts = {}
-        opts[:after] = seconds(b, 'after') if b.key?('after')
+        opts[:after] = seconds(b, 'after', zero: true) if b.key?('after')
         opts[:period] = seconds(b, 'period') if b.key?('period')
         %w[group source upstream rp].each { |k| opts[k.to_sym] = ipv4(b, k) if b.key?(k) }
         opts[:priority] = number(b, 'priority', 0..Codec::U32) if b.key?('priority')
@@ -561,9 +561,11 @@ module PIM
         v
       end
 
-      def seconds(b, key)
+      # A number of seconds, more than 0; or 0 too with zero: true.
+      def seconds(b, key, zero: false)
         v = b[key]
-        raise Refused, "#{key}: #{v.inspect} is not a number of seconds" unless v.is_a?(Numeric) && v.positive?
+        ok = v.is_a?(Numeric) && (zero ? !v.negative? : v.positive?)
+        raise Refused, "#{key}: #{v.inspect} is not a number of seconds" unless ok
 
         v.to_f
       end

@@ -269,6 +269,16 @@ class SimInjector_Test < Test::Unit::TestCase
     assert_raise_message(/behaviour "nope": one of silent/) { @sim.act('behave', { 'name' => 'nope' }) }
     assert_raise_message(/assert_win needs group/) { @sim.act('behave', { 'name' => 'assert_win' }) }
     assert_raise_message(/after: -1 is not a number of seconds/) { @sim.act('behave', { 'name' => 'silent', 'after' => -1 }) }
+    assert_raise_message(/period: 0 is not a number of seconds/) { @sim.act('behave', { 'name' => 'silent', 'period' => 0 }) }
+  end
+
+  # A script from the very start: the neighbor's first Hello is the
+  # script's to drop.
+  def test_a_script_may_act_at_once
+    neighbor('behaviour' => 'silent', 'after' => 0)
+    assert_empty messages(io.sent).grep(Hello)
+    @clock.set(200)
+    assert_empty messages(@sim.tick).grep(Hello)
   end
 
   def test_bsr_starts_the_neighbor_again_as_a_candidate_its_joins_kept
