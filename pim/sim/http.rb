@@ -57,7 +57,7 @@ module PIM
       HEADER_VALUE = 'routescope'
 
       READS = { '/api/status' => :status, '/api/sent' => :sent, '/api/received' => :received,
-                '/api/catalog' => :catalog, '/api/events' => :events_since }.freeze
+                '/api/catalog' => :catalog, '/api/events' => :events_since, '/api/info' => :info }.freeze
       ACTIONS = { '/api/send' => 'send', '/api/fault' => 'fault', '/api/neighbor' => 'neighbor',
                   '/api/behave' => 'behave', '/api/join' => 'join', '/api/register' => 'register',
                   '/api/bsr' => 'bsr', '/api/stop' => 'stop' }.freeze
@@ -124,6 +124,15 @@ module PIM
                 post_header: "#{HEADER.upcase}: #{HEADER_VALUE}" }]
       end
 
+      # pim4rd's api.info, with each path as a method, so routescope
+      # checks this injector's contract as it does pim4rd's (routescope
+      # docs/design/pim-views.md, question 1).
+      def info
+        { version: PIM::VERSION, api: VERSION,
+          methods: (READS.keys.map { "GET #{_1}" } + ACTIONS.keys.map { "POST #{_1}" }).sort,
+          event_kinds: Injector::EVENT_KINDS.map(&:to_s), event_seq: @injector.event_seq }
+      end
+
       private
 
       def dispatch(method, path, headers, body)
@@ -135,7 +144,7 @@ module PIM
 
           read = READS[route]
           q = params(query)
-          return [200, run { read == :events_since ? @injector.events_since(q) : @injector.public_send(read) }]
+          return [200, run { answer(read, q) }]
         end
         action = ACTIONS[route]
         return not_found(route) unless action
@@ -144,6 +153,14 @@ module PIM
 
         b = parse_body(body)
         [200, run { @injector.act(action, b) }]
+      end
+
+      def answer(read, query)
+        case read
+        when :info then info
+        when :events_since then @injector.events_since(query)
+        else @injector.public_send(read)
+        end
       end
 
       def not_found(route)

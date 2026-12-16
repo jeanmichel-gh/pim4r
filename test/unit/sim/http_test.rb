@@ -48,14 +48,31 @@ class SimHttp_Test < Test::Unit::TestCase
     assert_equal %w[/api/behave /api/bsr /api/fault /api/join /api/neighbor /api/register /api/send /api/stop],
                  a[:actions].keys
     assert_equal %w[case to], a[:actions]['/api/fault'], 'each with the keys it takes'
-    assert_equal %w[/api/catalog /api/events /api/received /api/sent /api/status], a[:reads]
+    assert_equal %w[/api/catalog /api/events /api/info /api/received /api/sent /api/status], a[:reads]
+  end
+
+  # routescope docs/design/pim-views.md, question 1: api.info's shape,
+  # each path as a method, so routescope's driver checks its contract
+  # as for pim4rd.
+  def test_info
+    s, a = @http.handle('GET', '/api/info')
+    assert_equal 200, s
+    assert_equal [PIM::VERSION, 1, 0], a.values_at(:version, :api, :event_seq)
+    assert_equal ['GET /api/catalog', 'GET /api/events', 'GET /api/info', 'GET /api/received', 'GET /api/sent',
+                  'GET /api/status', 'POST /api/behave', 'POST /api/bsr', 'POST /api/fault', 'POST /api/join',
+                  'POST /api/neighbor', 'POST /api/register', 'POST /api/send', 'POST /api/stop'], a[:methods]
+    assert_equal Sim::Injector::EVENT_KINDS.map(&:to_s), a[:event_kinds]
+    assert_equal 1, @calls, 'on the loop'
+    @http.handle('POST', '/api/neighbor', POST, NEIGHBOR)
+    assert_operator @http.handle('GET', '/api/info')[1][:event_seq], :>, 0, 'the sequence of its last event'
+    assert_equal 405, @http.handle('POST', '/api/info', POST)[0]
   end
 
   def test_reads_run_on_the_loop
-    %w[/api/status /api/sent /api/received /api/catalog /api/events?since=0].each do |path|
+    %w[/api/status /api/sent /api/received /api/catalog /api/events?since=0 /api/info].each do |path|
       assert_equal 200, @http.handle('GET', path)[0], path
     end
-    assert_equal 5, @calls
+    assert_equal 6, @calls
   end
 
   # routescope docs/design/pim-sm.md, "The injector": without the

@@ -56,6 +56,7 @@ neighbor, or a script already running.
 | `GET /api/received` | what it received, by message, the Register-Stops, the last 100 |
 | `GET /api/events?since=N` | its events after sequence N |
 | `GET /api/catalog` | the actions, the faults and the scripts with what each needs |
+| `GET /api/info` | pim4rd's `api.info`, with each path as a method: the version, API 1, the paths, the event kinds and the last event's sequence, for routescope's contract |
 
 ### neighbor
 
