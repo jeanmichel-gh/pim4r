@@ -1228,10 +1228,12 @@ module PIM
       (@sg.keys | @include_sg.map { _1.first(2) } | @kat.keys | @up_sg.keys)
     end
 
-    # The S of G "for which it has state" (4.5.6).
+    # The S of G "for which it has state" (4.5.6). (S,G) state holds
+    # the Assert winner state (4.1.3): a router on the RP tree alone
+    # that loses an (S,G) Assert must still prune S off it.
     def rpt_keys
       (@rpt.keys | @exclude.map { _1.first(2) } | @sg.keys | @include_sg.map { _1.first(2) } |
-       @up_sg.keys | @up_rpt.keys).reject { |_s, g| ssm?(g) }
+       @up_sg.keys | @up_rpt.keys | @assert_sg.keys).reject { |_s, g| ssm?(g) }
     end
 
     # One Register machine, Figure 1, on RP(G) and the edges of

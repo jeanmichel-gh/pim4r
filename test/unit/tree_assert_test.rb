@@ -372,6 +372,25 @@ class TreeAssert_Test < Test::Unit::TestCase
                     groups: [{ group: "#{G}/32", prunes: [STAR] }] }], jps(actions)
   end
 
+  # A router on the RP tree alone, with no (S,G) state, loses an (S,G)
+  # Assert on its one downstream LAN: inherited_olist(S,G,rpt) empties,
+  # so PruneDesired(S,G,rpt) prunes S off the RP tree (4.5.7), and the
+  # periodic Join(*,G) carries the Prune(S,G,rpt), since the Assert
+  # winner state is (S,G) state (4.1.3, 4.5.6). Found by the property
+  # test's seed 38, where the RP kept forwarding S to a loser.
+  def test_an_sg_assert_lost_on_the_rp_tree_alone_prunes_s_upstream
+    star_forwarder
+    actions = rx(assert_msg(pref: 100))
+    assert_equal ["(#{S},#{G}) assert on eth1: no_info -> loser"], changes(actions)
+    assert_equal [], @tree.inherited_olist_rpt(S, G)
+    assert_equal [{ type: :join_prune, upstream: U, holdtime: 210,
+                    groups: [{ group: "#{G}/32", prunes: [{ source: S, rpt: true }] }] }], jps(actions)
+    periodic = jps(@tree.tick(@tree.next_due))
+    assert_equal [{ type: :join_prune, upstream: U, holdtime: 210,
+                    groups: [{ group: "#{G}/32", joins: [STAR], prunes: [{ source: S, rpt: true }] }] }],
+                 periodic, 'the Join(*,G) with its Prune(S,G,rpt)'
+  end
+
   def test_an_rpt_assert_naming_s_reaches_star_when_sg_stays_no_info
     star_forwarder
     actions = rx(assert_msg(rpt: true, pref: 100, metric: 30))
