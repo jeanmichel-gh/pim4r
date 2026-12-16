@@ -744,3 +744,12 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   C-RP set for 224/4. A script may now act at once, `after: 0`, so a
   neighbor can send no Hello of its own. #28's first run lost packets 5
   to 10 in `forwarding_test.rb`'s FRR-as-RP case once; its rerun passed.
+- 2026-12-16: 7 merged as ec9ab96. Its push run lost packets 1 to 14 in
+  `rp_failover_test.rb`'s graceful stop, before the failure; a rerun
+  passed. The cause, captured on ospflab in 3 runs of 8: L took R as
+  RP(G) from B's Bootstrap before R did, so R dropped L's Join(*,G)
+  (RFC 7761 4.5.1, `rp_mismatch`) and stopped D's Registers with an
+  empty olist; L's periodic Join came 60 s later. The test now waits
+  for R to hold the Join (`docs/mixed-vendor.md`). The FRR-as-RP loss
+  of #28's first run is not explained: 15 runs on ospflab with FRR
+  10.5.1, CI's release, lost only packet 1.
