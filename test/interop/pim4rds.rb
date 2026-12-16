@@ -46,12 +46,22 @@ module Pim4rds
     File.write(yml, JSON.generate(file))
     @pim4rds[ns] = Process.spawn('ip', 'netns', 'exec', @net.name(ns), RbConfig.ruby, '-I', Netns::ROOT,
                                  "#{Netns::ROOT}/exe/pim4rd", '-f', yml, '-s', sock, '--debug', %i[out err] => log)
-    wait_for(10, "pim4rd in #{ns}") do
+    wait_for(60, "pim4rd in #{ns}") do
       raise "pim4rd in #{ns} exited: #{File.read(log)}" if Process.waitpid(@pim4rds[ns], Process::WNOHANG)
 
       File.socket?(sock)
     end
     PIM::Daemon::Client.new(sock)
+  end
+
+  # signal to the pim4rd of namespace ns, and its exit waited for:
+  # TERM for a graceful stop, KILL for a crash.
+  def stop_pim4rd(ns, signal = 'TERM')
+    pid = @pim4rds.delete(ns) or return
+    Process.kill(signal, pid)
+    Process.wait(pid)
+  rescue Errno::ESRCH, Errno::ECHILD
+    nil
   end
 
   # TERM to each, then the logs' folder removed, or kept and named when

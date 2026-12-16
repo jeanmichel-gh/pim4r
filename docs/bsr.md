@@ -185,3 +185,7 @@ candidate RPs, FRR for 239.2.0.0/16 and pim4rd for 239.3.0.0/16.
   from our Bootstrap. When FRR's C-RP is removed, its withdrawal takes
   its range out of our BSR, and our next Bootstrap out of FRR's
   RP-Set.
+
+For 5d, `test/interop/rp_failover_test.rb` fails over from a `pim4rd`
+RP to FRR, the BSR and the other C-RP, by a graceful stop and a crash
+(`docs/mixed-vendor.md`).
