@@ -161,6 +161,8 @@ pim/mroute.rb       PIM::Mroute: the multicast routing socket's options,
                     its VIF and MFC structures, the upcalls and the
                     counters (linux/mroute.h)
 pim/fault.rb        PIM::Fault: the catalog of crafted messages
+pim/behaviour.rb    PIM::Behaviour: a neighbor that misbehaves over
+                    time, a Daemon::Core inside
 pim/behaviour.rb    PIM::Behaviour: neighbors that misbehave over time
 pim/runtime/        the clock, as ldp4r's: MonotonicClock and ManualClock
 pim/logging.rb      PIM::Logging: log lines to a file or standard output
@@ -210,7 +212,8 @@ docs/               building-objects.md; kernel.md, step 0's
                     measurements; daemon.md, pim4rd and pim4r-cli;
                     capture.md; mixed-vendor.md, the tests with FRR;
                     bsr.md, the Bootstrap Router; fault.md, the
-                    fault catalog; then sim.md, fault-matrix.md
+                    fault catalog; behaviour.md, the behaviours; then
+                    sim.md, fault-matrix.md
 ```
 
 ## Conventions
@@ -541,7 +544,7 @@ joins.
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18; 4h `pim4r capture`, `docs/capture.md`, #19; 4i the mixed-vendor tests with FRR, `docs/mixed-vendor.md` |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR, #22; 5c the wire check both ways against FRR, #23; 5d RP failover through FRR's BSR, `docs/mixed-vendor.md`, #24 |
-| 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md` |
+| 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md` |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
 | `develop-pim4r` into `master` | After step 7 |
 | 8. routescope: the integration, then its views | Waits for the merge into `master` |
@@ -683,3 +686,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   with the property test. 6a: `PIM::Fault`, 22 entries, one per
   finding and `option_overrun`, each with its finding's action and
   section from `Validation::RULES` (`docs/fault.md`).
+- 2026-12-16: 6b: `PIM::Behaviour`, the nine scripts of the design,
+  each a `Daemon::Core` inside whose sends it changes or adds to, run on
+  a LAN of Cores in `test/unit/behaviour_test.rb`. `Core#dr_priority`
+  for `dr_grab`. An assert winner must reach the RP off the LAN, or the
+  Core inside it joins on the LAN and the loser goes back to NoInfo
+  (4.6.2).
