@@ -268,9 +268,19 @@ module PIM
       { star_g: "(*,#{group})", sg: "(#{source},#{group})", sg_rpt: "(#{source},#{group},rpt)" }.fetch(kind)
     end
 
-    # An address in its one written form.
+    # An address in its one written form, "10.0.0.1" for any way it came.
+    # Each form is kept, up to FORMS of them, since the macros ask
+    # for the same few addresses on every packet and timer; a full table
+    # starts again, so a stream of new addresses cannot grow it.
+    FORMS = 4096
+    @forms = {}
+
     def self.addr(address)
-      IPAddr.new(address.to_s).to_s
+      text = address.to_s
+      @forms[text] ||= begin
+        @forms.clear if @forms.size >= FORMS
+        IPAddr.new(text).to_s.freeze
+      end
     end
 
     def add_interface(neighbors, point_to_point: false)

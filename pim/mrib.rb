@@ -49,17 +49,20 @@ module PIM
 
     def initialize
       @routes = {}
+      @longest_first = nil
     end
 
     def add(prefix, interface:, next_hop: nil, pref: nil, metric: nil)
       p = IPAddr.new(prefix.to_s)
       @routes[[p.family, p.to_i, p.prefix]] = Route.new(p, interface, next_hop && IPAddr.new(next_hop.to_s).to_s, pref, metric)
+      @longest_first = nil
       self
     end
 
     def remove(prefix)
       p = IPAddr.new(prefix.to_s)
       @routes.delete([p.family, p.to_i, p.prefix])
+      @longest_first = nil
       self
     end
 
@@ -68,9 +71,36 @@ module PIM
     end
 
     # The route to address with the longest prefix, or nil.
+    # The routes are kept longest prefix first, each as its family, its
+    # network and its mask in integers, so a lookup parses the address
+    # once and compares integers.
     def lookup(address)
-      a = IPAddr.new(address.to_s)
-      @routes.each_value.select { _1.prefix.family == a.family && _1.prefix.include?(a) }.max_by { _1.prefix.prefix }
+      family, a = Mrib.parse(address)
+      longest_first.each { |f, net, mask, route| return route if f == family && (a & mask) == net }
+      nil
+    end
+
+    PARSED = 4096
+    @parsed = {}
+
+    # address as [family, integer], kept as Tree.addr keeps its forms.
+    def self.parse(address)
+      text = address.to_s
+      @parsed[text] ||= begin
+        @parsed.clear if @parsed.size >= PARSED
+        a = IPAddr.new(text)
+        [a.family, a.to_i].freeze
+      end
+    end
+
+    private
+
+    def longest_first
+      @longest_first ||= @routes.values.sort_by { -_1.prefix.prefix }.map do |r|
+        bits = r.prefix.ipv4? ? 32 : 128
+        mask = ((1 << bits) - 1) ^ ((1 << (bits - r.prefix.prefix)) - 1)
+        [r.prefix.family, r.prefix.to_i, mask, r]
+      end
     end
   end
 end
