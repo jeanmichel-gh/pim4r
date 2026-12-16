@@ -298,6 +298,28 @@ class Bsr_Test < Test::Unit::TestCase
     assert_nil @rps.rp('239.1.1.1')
   end
 
+  # FRR's withdrawal (test/unit/candidate_rp_adv_test.rb): holdtime 0
+  # and no groups, which RFC 5059 4.2 forbids a C-RP to send. No groups
+  # is every group, so every mapping of that RP is withdrawn at once, as
+  # 3.2's "the BSR will then immediately time out the C-RP" asks. The
+  # other RP's mapping of the same range stays.
+  def test_a_withdrawal_with_no_groups_takes_all_of_that_rp
+    b = candidate
+    b.tick(5)
+    b.receive_c_rp_adv(CandidateRpAdv.new(priority: 192, holdtime: 151, rp: '10.0.12.2',
+                                          groups: ['239.2.0.0/16', '239.5.0.0/16']), now: 6)
+    b.receive_c_rp_adv(CandidateRpAdv.new(priority: 192, holdtime: 150, rp: '10.0.12.9', groups: ['239.2.0.0/16']), now: 6)
+    b.tick(15)
+    frr = Message.new(['2800bffe00ff000001000a000c020000000000000000'].pack('H*'))
+    b.receive_c_rp_adv(frr, now: 30)
+    assert_equal [['239.2.0.0/16', '10.0.12.9']], b.c_rp_set.map { _1.values_at(:group, :rp) }
+    sent = b.tick(b.next_due).grep(Bsr::Flood).map(&:bootstrap).flat_map(&:ranges).map(&:to_s)
+    assert_equal ['239.2.0.0/16 RPcnt=2 FRPcnt=2 RP0=10.0.12.9,holdtime=2m30s,prio=192 RP1=10.0.12.2,holdtime=0s,prio=255',
+                  '239.5.0.0/16 RPcnt=1 FRPcnt=1 RP0=10.0.12.2,holdtime=0s,prio=255'], sent.sort
+    assert_equal '10.0.12.9', @rps.rp('239.2.1.1')
+    assert_nil @rps.rp('239.5.1.1')
+  end
+
   # A range whose mask is longer than an address is skipped, at the BSR
   # and at a router.
   def test_a_mask_too_long_is_skipped

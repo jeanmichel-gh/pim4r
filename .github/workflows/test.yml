@@ -47,7 +47,8 @@ jobs:
   # goodbye, and a static join that reaches FRR once a route comes. Step
   # 4i's are the mixed-vendor forwarding tests: section 3's phases with
   # FRR as the RP, then as the DR, and an Assert between pim4rd and FRR
-  # (docs/mixed-vendor.md).
+  # (docs/mixed-vendor.md). Step 5c's is the BSR's: Bootstrap and
+  # C-RP-Adv both ways, each side elected in turn (docs/bsr.md).
   interop:
     name: interop (root, FRR)
     runs-on: ubuntu-latest
@@ -82,6 +83,8 @@ jobs:
         run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/assert_wire_test.rb
       - name: pim4rd against FRR, as root
         run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/daemon_test.rb
+      - name: The BSR wire check, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/bsr_wire_test.rb
       - name: Mixed-vendor forwarding, section 3's phases, as root
         run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/forwarding_test.rb
       - name: Mixed-vendor forwarding, an Assert, as root

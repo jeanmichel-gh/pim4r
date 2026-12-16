@@ -234,6 +234,10 @@ module PIM
 
       rp = adv.rp.to_s
       groups = adv.groups.empty? ? [whole_range] : adv.groups.select { group?(_1) }.map { [_1.prefix, _1.bidir?] }
+      # No groups is every group. With holdtime 0 that withdraws every
+      # range of the RP, as 3.2's "time out the C-RP" asks: FRR
+      # withdraws so, though 4.2 forbids a Prefix Count of 0.
+      groups = @crp_set.keys.filter_map { |range, r| [range, false] if r == rp } if adv.groups.empty? && adv.holdtime.zero?
       changed = false
       groups.each do |prefix, bidir|
         key = [prefix, rp]
