@@ -191,4 +191,27 @@ class RpSet_Test < Test::Unit::TestCase
     assert_equal '10.0.0.2', set.rp('239.1.2.7')
     assert_equal [8, 8], set.mappings.map(&:hash_mask_len)
   end
+
+  # RP(G) is kept for each group until a mapping is added or removed;
+  # each change is seen.
+  def test_each_change_is_seen
+    s = set('10.0.0.1')
+    assert_equal '10.0.0.1', s.rp('239.1.1.1')
+    s.add(group: '239.1.0.0/16', rp: '10.0.0.2')
+    assert_equal '10.0.0.2', s.rp('239.1.1.1')
+    s.remove(group: '239.1.0.0/16')
+    assert_equal '10.0.0.1', s.rp('239.1.1.1')
+    s.remove(origin: :static)
+    assert_nil s.rp('239.1.1.1')
+    s.add(group: '239.0.0.0/8', rp: '10.0.0.3')
+    assert_equal '10.0.0.3', s.rp(IPAddr.new('239.1.1.1'))
+  end
+
+  def test_the_groups_kept_stay_few
+    s = set('10.0.0.1')
+    5000.times { s.rp("239.1.#{_1 / 256}.#{_1 % 256}") }
+    assert_operator s.instance_variable_get(:@chosen).size, :<=, RpSet::CHOSEN
+    assert_equal '10.0.0.1', s.rp('239.1.19.135')
+  end
+
 end

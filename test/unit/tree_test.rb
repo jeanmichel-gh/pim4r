@@ -366,4 +366,17 @@ class Tree_Test < Test::Unit::TestCase
     c = Tree::DownstreamChange.new('eth0', :sg_rpt, S, G, :no_info, :prune_pending)
     assert_equal '(10.1.1.1,239.1.1.1,rpt) on eth0: no_info -> prune_pending', c.to_s
   end
+
+  # An address in its one written form, kept for the next ask, up to
+  # Tree::FORMS of them.
+  def test_an_address_in_its_one_form
+    assert_equal '10.0.0.1', PIM::Tree.addr(IPAddr.new('10.0.0.1'))
+    assert_equal '2001:db8::1', PIM::Tree.addr('2001:DB8:0::1')
+    assert PIM::Tree.addr('10.0.0.1').frozen?
+    assert_raise(IPAddr::InvalidAddressError) { PIM::Tree.addr('nope') }
+    5000.times { PIM::Tree.addr("10.1.#{_1 / 256}.#{_1 % 256}") }
+    assert_operator PIM::Tree.instance_variable_get(:@forms).size, :<=, PIM::Tree::FORMS
+    assert_equal '10.1.19.135', PIM::Tree.addr('10.1.19.135')
+  end
+
 end

@@ -65,6 +65,7 @@ module PIM
         hash_mask_len.is_a?(Integer) ? DEFAULT_HASH_MASK_LEN.keys.to_h { [_1, hash_mask_len] } : hash_mask_len || {}
       )
       @mappings = []
+      @chosen = {}
     end
 
     def mappings
@@ -78,6 +79,7 @@ module PIM
       m = Mapping.new(g, IPAddr.new(rp.to_s).to_s, priority, origin, hash_mask_len)
       @mappings.reject! { _1.group == g && _1.group.prefix == g.prefix && _1.rp == m.rp }
       @mappings << m
+      @chosen.clear
       m
     end
 
@@ -85,6 +87,7 @@ module PIM
     # or every mapping of an origin.
     def remove(group: nil, rp: nil, origin: nil)
       g = group && IPAddr.new(group.to_s)
+      @chosen.clear
       @mappings.reject! do |m|
         (g.nil? || (m.group == g && m.group.prefix == g.prefix)) && (rp.nil? || m.rp == rp.to_s) &&
           (origin.nil? || m.origin == origin)
@@ -112,7 +115,23 @@ module PIM
     # RP(G): the RP's address, or nil when no range matches. One
     # candidate is the RP; among several, the hash decides (4.7.1, 4.7.2),
     # with their mechanism's mask when they all have the same one.
+    #
+    # Tree asks it on every packet and timer, so each group's answer is
+    # kept until a mapping is added or removed, for up to CHOSEN groups.
+    CHOSEN = 4096
+
     def rp(group)
+      text = group.to_s
+      return @chosen[text] if @chosen.key?(text)
+
+      @chosen.clear if @chosen.size >= CHOSEN
+      @chosen[text] = choose(text)&.freeze
+    end
+    alias call rp
+
+    private
+
+    def choose(group)
       found = candidates(group)
       list = found.map(&:rp).uniq
       return list.first if list.size <= 1
@@ -122,7 +141,8 @@ module PIM
       mask = masks.size == 1 && masks.first ? masks.first : hash_mask_len(a.family)
       list.max_by { [RpSet.hash_value(a, _1, mask), IPAddr.new(_1).to_i] }
     end
-    alias call rp
+
+    public
 
     # Value(G, M, C(i)) of 4.7.2:
     #

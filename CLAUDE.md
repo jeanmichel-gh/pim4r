@@ -186,7 +186,9 @@ exe/                the programs: pim4rd, pim4r-cli, pim4r (capture)
 test/unit/          the unit tier: one test file per source file
 test/unit/docs/     tests that hold docs/ to the code
 test/functional/    the functional tier: programs in one process;
-                    section_three_test.rb, RFC 7761 section 3 on Net
+                    section_three_test.rb, RFC 7761 section 3 on Net;
+                    bsr_election_test.rb, a BSR election on CoreNet;
+                    property_test.rb, the property on random topologies
 test/interop/       the interop tier: against FRR's pimd, root. lab.rb
                     runs FRR natively or from its image; hello_peer.rb
                     is our side, Neighbors and Tree on a raw socket;
@@ -201,7 +203,9 @@ test/kernel/        step 0's measurements of the kernel, root, kept as
 test/support/       helpers for the tests; netns.rb, the kernel tier's
                     namespaces; net.rb, Net: routers, each a
                     Tree and its Neighbors, on LANs in memory, on a
-                    manual clock, every message encoded and parsed
+                    manual clock, every message encoded and parsed;
+                    core_net.rb, CoreNet: the same with pim4rd's Cores,
+                    for the BSR; routes.rb, their unicast routes
 test/fixtures/      captures of FRR's pimd and pim6d, tcpdump's line for
                     each packet (*.tcpdump.txt), and record-frr.sh,
                     which records them; frr-routes/, FRR's route table
@@ -212,8 +216,9 @@ docs/               building-objects.md; kernel.md, step 0's
                     measurements; daemon.md, pim4rd and pim4r-cli;
                     capture.md; mixed-vendor.md, the tests with FRR;
                     bsr.md, the Bootstrap Router; fault.md, the
-                    fault catalog; behaviour.md, the behaviours; then
-                    sim.md, fault-matrix.md
+                    fault catalog; behaviour.md, the behaviours;
+                    functional.md, the functional tier; then sim.md,
+                    fault-matrix.md
 ```
 
 ## Conventions
@@ -544,7 +549,7 @@ joins.
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18; 4h `pim4r capture`, `docs/capture.md`, #19; 4i the mixed-vendor tests with FRR, `docs/mixed-vendor.md` |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR, #22; 5c the wire check both ways against FRR, #23; 5d RP failover through FRR's BSR, `docs/mixed-vendor.md`, #24 |
-| 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md` |
+| 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md` |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
 | `develop-pim4r` into `master` | After step 7 |
 | 8. routescope: the integration, then its views | Waits for the merge into `master` |
@@ -692,3 +697,26 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   for `dr_grab`. An assert winner must reach the RP off the LAN, or the
   Core inside it joins on the LAN and the loser goes back to NoInfo
   (4.6.2).
+- 2026-12-16: 6a and 6b merged as 8e46087 and 51a4108, with the owner's
+  word. 6c: `CoreNet`, Cores on LANs, and `Routes`, the unicast routes
+  of both harnesses; a BSR election across several hops; the property
+  test on random topologies (`docs/functional.md`). Found: a candidate
+  BSR does not refresh its RP-Set when its timer expires (5059 3.1.1),
+  so after a crash D and E had no RP for 4 s, between the old mappings'
+  holdtime and the new BSR's second Bootstrap; and an RP that never
+  switches to the SPT takes Registers for ever, even with nobody to
+  give them to (7761 4.4.2). Seed 25 found `Net`'s connected routes had
+  no metric, where `KernelMrib` gives 0: S's DR then took 4e's yield, and
+  duplicates stayed on a LAN where both trees arrive. Seed 38 found a
+  router on the RP tree alone that lost an (S,G) Assert and never pruned
+  S upstream: `Tree` ran (S,G,rpt) only for sources with other state;
+  the Assert's sources now count (7761 4.1.3, 4.5.6). Seed 38 then
+  loops every 4 s as the RFC has it: the RP's source tree crosses the
+  LAN of receivers that stay on the RP tree, and the winner's
+  AssertCancel (4.6.6 rule 8) hands S back to the RP tree, which
+  rejoins S through the LAN; `LOOPS` allows its duplicates, and whether
+  to break the loop is open. Each router ranks
+  equal-cost next hops at random, and half the seeds have section 3.6's
+  LAN, so an assert loser that forwards is caught. `Tree.addr`,
+  `Mrib#lookup` and `RpSet#rp` keep what they parsed: a seed took 41 s
+  of CPU, now 5.3 s.

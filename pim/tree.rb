@@ -268,9 +268,19 @@ module PIM
       { star_g: "(*,#{group})", sg: "(#{source},#{group})", sg_rpt: "(#{source},#{group},rpt)" }.fetch(kind)
     end
 
-    # An address in its one written form.
+    # An address in its one written form, "10.0.0.1" for any way it came.
+    # Each form is kept, up to FORMS of them, since the macros ask
+    # for the same few addresses on every packet and timer; a full table
+    # starts again, so a stream of new addresses cannot grow it.
+    FORMS = 4096
+    @forms = {}
+
     def self.addr(address)
-      IPAddr.new(address.to_s).to_s
+      text = address.to_s
+      @forms[text] ||= begin
+        @forms.clear if @forms.size >= FORMS
+        IPAddr.new(text).to_s.freeze
+      end
     end
 
     def add_interface(neighbors, point_to_point: false)
@@ -1228,10 +1238,12 @@ module PIM
       (@sg.keys | @include_sg.map { _1.first(2) } | @kat.keys | @up_sg.keys)
     end
 
-    # The S of G "for which it has state" (4.5.6).
+    # The S of G "for which it has state" (4.5.6). (S,G) state holds
+    # the Assert winner state (4.1.3): a router on the RP tree alone
+    # that loses an (S,G) Assert must still prune S off it.
     def rpt_keys
       (@rpt.keys | @exclude.map { _1.first(2) } | @sg.keys | @include_sg.map { _1.first(2) } |
-       @up_sg.keys | @up_rpt.keys).reject { |_s, g| ssm?(g) }
+       @up_sg.keys | @up_rpt.keys | @assert_sg.keys).reject { |_s, g| ssm?(g) }
     end
 
     # One Register machine, Figure 1, on RP(G) and the edges of
