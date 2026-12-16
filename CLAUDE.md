@@ -209,8 +209,8 @@ test/fixtures/      captures of FRR's pimd and pim6d, tcpdump's line for
 docs/               building-objects.md; kernel.md, step 0's
                     measurements; daemon.md, pim4rd and pim4r-cli;
                     capture.md; mixed-vendor.md, the tests with FRR;
-                    bsr.md, the Bootstrap Router; then sim.md,
-                    fault-matrix.md
+                    bsr.md, the Bootstrap Router; fault.md, the
+                    fault catalog; then sim.md, fault-matrix.md
 ```
 
 ## Conventions
@@ -540,8 +540,8 @@ joins.
 | 2. `Neighbors` on a manual clock: Hellos, GenID, the DR election, the LAN prune delay; the Hello wire check | Built, #3 |
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18; 4h `pim4r capture`, `docs/capture.md`, #19; 4i the mixed-vendor tests with FRR, `docs/mixed-vendor.md` |
-| 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR, #22; 5c the wire check both ways against FRR, #23; 5d RP failover through FRR's BSR, `docs/mixed-vendor.md` |
-| 6. `Fault`, `Behaviour`, the functional tier with the property test | Not started |
+| 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR, #22; 5c the wire check both ways against FRR, #23; 5d RP failover through FRR's BSR, `docs/mixed-vendor.md`, #24 |
+| 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md` |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
 | `develop-pim4r` into `master` | After step 7 |
 | 8. routescope: the integration, then its views | Waits for the merge into `master` |
@@ -678,3 +678,8 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   1.84 s after, with 3 packets lost. A crash: FRR's BSR kept the dead
   RP until its 150 s holdtime ran out, and D and L moved 1.0 to 3.7 s
   after. The interop job's timeout goes to 30 minutes.
+- 2026-12-16: 5d merged as 8534fa4, with the owner's word. Step 6 is
+  in three parts: 6a `Fault`, 6b `Behaviour`, 6c the functional tier
+  with the property test. 6a: `PIM::Fault`, 22 entries, one per
+  finding and `option_overrun`, each with its finding's action and
+  section from `Validation::RULES` (`docs/fault.md`).
