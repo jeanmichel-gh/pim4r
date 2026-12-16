@@ -178,6 +178,14 @@ module PIM
         sends + @neighbors.flat_map { |name, n| from_neighbors(name, n.stop(t)) }
       end
 
+      # A new DR Priority on interface: the DR elected again (4.3.2), and
+      # a Hello with it at once, so the LAN learns it now, not at the
+      # next periodic Hello.
+      def dr_priority(interface, value)
+        n = @neighbors.fetch(interface)
+        from_neighbors(interface, n.set(now, dr_priority: value)) + [Multicast.new(interface, n.build, n.address)]
+      end
+
       # An IPv4 packet of protocol 103, its header included, received on
       # interface.
       def receive(interface, packet)
