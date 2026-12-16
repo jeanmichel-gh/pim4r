@@ -170,8 +170,16 @@ class RpFailover_Test < Test::Unit::TestCase
       wait_for(60, "D's Registers to R") { ours_state[:register]&.first == R }
       sleep 2
       assert_equal [R, '10.3.0.1 on lr'], ours_state[:join], 'R the RP before the failure'
-      # R's last C-RP-Adv, every 60 s after its first three.
-      age = (60 - @ours[:r].call('show.bsr').dig('candidate_rp', 'advertisement_in')).round(1)
+      # R's last C-RP-Adv, every 60 s after its first three. Not within
+      # 5 s of the next: when it was due 1.1 s after this read, FRR's BSR
+      # counted R's holdtime from it (CI, 2026-12-16), so the kill waits
+      # until it has gone.
+      due = @ours[:r].call('show.bsr').dig('candidate_rp', 'advertisement_in')
+      if due < 5
+        sleep due + 1
+        due = @ours[:r].call('show.bsr').dig('candidate_rp', 'advertisement_in')
+      end
+      age = (60 - due).round(1)
       t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       puts "  the failure #{age} s after R's last C-RP-Adv"
       stop_pim4rd(:r, signal)
