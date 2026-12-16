@@ -37,6 +37,24 @@ jobs:
             sudo env "PATH=$PATH" PIM4R_REQUIRE_ROOT=1 bundle exec ruby -I. "$f" || exit 1
           done
 
+  # Step 7b's fault matrix: each Fault catalog entry, sent by pim4r-sim
+  # to pim4rd in network namespaces, held to the RFC, and a control that
+  # each kind of message, valid, changes what a cell reads
+  # (docs/fault-matrix.md). Root, no FRR. About 4 minutes, so a job of
+  # its own beside the kernel tier's.
+  matrix:
+    name: fault matrix (root)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - name: pim4rd's column of the fault matrix, as root
+        run: sudo env "PATH=$PATH" PIM4R_REQUIRE_ROOT=1 bundle exec ruby -I. test/matrix/fault_matrix_test.rb
+
   # The interop tier: the wire checks against FRR's pimd, natively, in
   # network namespaces. Root. PIM4R_REQUIRE_FRR makes a run that cannot
   # start FRR fail rather than omit. Step 2's Hello check is the first;

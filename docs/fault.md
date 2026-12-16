@@ -14,7 +14,7 @@ for. So each entry makes one finding.
   `Validation::RULES`: its action and its section. The catalog takes
   both from there, so the two cannot drift apart.
 - **`record`** is where the RFC does not say what a receiver does. The
-  fault matrix, step 7, records what each one does.
+  fault matrix, `docs/fault-matrix.md`, records what each one does.
 - **The receiver** is RP(G) for every group and a PIM neighbor of the
   peer, with 232/8 as its SSM range, unless an entry says otherwise.
 - **Where it goes**: ALL-PIM-ROUTERS for Hello, Join/Prune, Assert and

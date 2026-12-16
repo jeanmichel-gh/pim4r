@@ -71,7 +71,8 @@ nothing is left running.
 ### behave
 
 `name` and the script's keys. The script adopts the running Core and
-counts `after` from now. A script that needs a key it was not given is
+counts `after` from now. `after` may be 0, so a script acts at once: a
+`silent` neighbor from the start sends no Hello at all. A script that needs a key it was not given is
 refused (`GET /api/catalog` lists what each needs). The answer has the
 script's description, what the RFC expects of us, and the section.
 
@@ -133,3 +134,6 @@ the Core goes on. With `joins` or `registers`, only those kept.
 
 Each of 26 changes to the injector, the API and the file was caught by
 these tests, the root test aside (`git log` has the list).
+
+The fault matrix against `pim4rd` (`docs/fault-matrix.md`) is driven
+through this API too.
