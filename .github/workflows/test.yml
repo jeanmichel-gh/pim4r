@@ -15,6 +15,34 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/develop-pim4r' }}
 
 jobs:
+  # The image: the unit tier in its test stage, then the capture helper
+  # on a recorded session and each program's help in the runtime image.
+  # routescope builds pim4r and pim4r-capture from this file.
+  image:
+    name: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      # From Google's mirror of Docker Hub, tagged as the Dockerfile names
+      # it, so the build takes it from the local store. Docker Hub refused
+      # the runner's pull with a 429 twice on 2026-12-16 (#30).
+      - name: The base image, from the mirror
+        run: |
+          docker pull -q mirror.gcr.io/library/ruby:4.0-slim
+          docker tag mirror.gcr.io/library/ruby:4.0-slim ruby:4.0-slim
+      - name: The unit tier in the image
+        run: docker build --target test .
+      - name: The capture helper on a recorded session
+        run: |
+          docker build -q --target capture -t pim4r-capture:ci .
+          docker run --rm -v "$PWD/test/fixtures:/f:ro" pim4r-capture:ci capture --protocol pim -r /f/frr-pim.pcap -c 1 > out.jsonl
+          grep -q '"capture"' out.jsonl && grep -q '"summary":"PIMv2, Hello' out.jsonl
+      - name: The programs in the runtime image
+        run: |
+          docker build -q -t pim4r:ci .
+          for p in pim4rd pim4r-cli pim4r-sim; do out=$(docker run --rm --entrypoint $p pim4r:ci -h); echo "${out%%$'\n'*}"; done
+
   # The kernel tier: step 0's contracts with Linux's multicast
   # forwarding, measured in network namespaces and kept as tests. Root.
   # PIM4R_REQUIRE_ROOT makes a run without root fail rather than omit.
