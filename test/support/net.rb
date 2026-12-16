@@ -86,7 +86,9 @@ class Net
   # addresses, a loopback's, as an RP's.
   def router(name, interfaces, routes: {}, addresses: [], **opts)
     mrib = Mrib.new
-    interfaces.each { |i, (a, _)| mrib.add(IPAddr.new(a).to_s + "/#{a.split('/')[1]}", interface: i) }
+    # A connected route has preference 0 and metric 0, as KernelMrib
+    # gives pim4rd one, and FRR: so the source's own DR can assert.
+    interfaces.each { |i, (a, _)| mrib.add(IPAddr.new(a).to_s + "/#{a.split('/')[1]}", interface: i, pref: 0, metric: 0) }
     routes.each do |prefix, (i, hop, pref, metric)|
       mrib.add(prefix, interface: i, next_hop: hop, pref: pref, metric: metric)
     end
