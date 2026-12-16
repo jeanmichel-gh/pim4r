@@ -549,8 +549,8 @@ joins.
 | 3. `Tree`: the nine machines and the macros, static RPs and the hash, SSM, the SPT policy; section 3 as a functional test | In six pull requests: 3a `RpSet` and `Ssm`, #5; 3b the macros and the downstream machines, #7; 3c the upstream machines, #8; 3d the Register machine and erratum 5342, #9; 3e the Assert machines, with Update_SPTbit, #10; 3f CheckSwitchToSpt, forwarding and section 3, #11 |
 | 4. `pim4rd` and `pim4r-cli`, `Mroute`, the MRIB adapter, `pim4r capture`; the wire checks and mixed-vendor forwarding with static RPs | In parts: 4a `Mroute` and the kernel tier, #12; 4b step 0's Register and wrong-VIF contracts, `docs/kernel.md`, #13; 4c `Netlink` and `KernelMrib`, #14; 4d `Producers`, #15; 4e the yield on an unavailable metric, #16; 4f `pim4rd` and `pim4r-cli` without the kernel's forwarding, #17; 4g the kernel's forwarding, the Registers the RP forwards itself, and the switch held back, #18; 4h `pim4r capture`, `docs/capture.md`, #19; 4i the mixed-vendor tests with FRR, `docs/mixed-vendor.md` |
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR, #22; 5c the wire check both ways against FRR, #23; 5d RP failover through FRR's BSR, `docs/mixed-vendor.md`, #24 |
-| 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md` |
-| 7. `pim4r-sim` and the fault matrix against `pim4rd` | Not started |
+| 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md`, #27 |
+| 7. `pim4r-sim` and the fault matrix against `pim4rd` | In parts: 7a `pim4r-sim`, `docs/sim.md`; 7b the fault matrix against `pim4rd` |
 | `develop-pim4r` into `master` | After step 7 |
 | 8. routescope: the integration, then its views | Waits for the merge into `master` |
 | 9. pim-lab and pim-frr | Not started |
@@ -720,3 +720,10 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   LAN, so an assert loser that forwards is caught. `Tree.addr`,
   `Mrib#lookup` and `RpSet#rp` keep what they parsed: a seed took 41 s
   of CPU, now 5.3 s.
+- 2026-12-16: 6c merged as bd1b7f8; `develop-pim4r`'s push run green.
+  Step 6 is built. 7a: `pim4r-sim`, one PIM neighbor driven over HTTP,
+  pim4rd's own Core on pim4rd's Runner and sockets, with the design's
+  eight actions and five reads (`docs/sim.md`). A Behaviour runs from
+  the start or adopts the running Core; a new candidacy starts the
+  neighbor again, since a Core's is its file's. Tested alone, beside a
+  Core on a LAN in memory, and against `exe/pim4rd` in namespaces.
