@@ -53,7 +53,7 @@ jobs:
       - name: The programs in the runtime image
         run: |
           docker build -q -t pim4r:ci .
-          for p in pim4rd pim4r-cli pim4r-sim; do out=$(docker run --rm --entrypoint $p pim4r:ci -h); echo "${out%%$'\n'*}"; done
+          for p in pim4rd pim4r-cli pim4r-sim pim4r-flow; do out=$(docker run --rm --entrypoint $p pim4r:ci -h); echo "${out%%$'\n'*}"; done
 
   # The kernel tier: step 0's contracts with Linux's multicast
   # forwarding, measured in network namespaces and kept as tests. Root.

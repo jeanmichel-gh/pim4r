@@ -18,8 +18,8 @@
 # You should have received a copy of the GNU General Public License
 # along with PIM4R.  If not, see <http://www.gnu.org/licenses/>.
 
-# pim4r in a container: pim4rd, pim4r-cli and pim4r-sim, and Ruby for
-# the one-line API clients routescope runs here.
+# pim4r in a container: pim4rd, pim4r-cli, pim4r-sim and pim4r-flow,
+# and Ruby for the one-line API clients routescope runs here.
 #
 #   docker build -t pim4r:latest .
 #   docker run --rm --network container:NODE --cap-add NET_ADMIN --cap-add NET_RAW \

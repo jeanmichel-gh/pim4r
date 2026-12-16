@@ -19,6 +19,7 @@ Programs will be built on the library:
 | `pim4r-cli` | `pim4rd`'s client, over its socket |
 | `pim4r-sim` | an injector and fault source, over HTTP: crafted messages and misbehaving neighbors |
 | `pim4r capture` | PIM and IGMP dissected for routescope's packet pane, one frame at a time |
+| `pim4r-flow` | a multicast flow, sent or counted per receiver, for routescope's delivery step |
 
 It is one of the owner's routing repositories, with bgp4r, ospfv2,
 isis, bfd4r, vtep4r, ldp4r, rip4r, eigrp4r and datalink-socket.
@@ -178,15 +179,17 @@ pim/daemon/         pim4rd and pim4r-cli (docs/daemon.md): config.rb, the
 pim/sim/            pim4r-sim (docs/sim.md): injector.rb, the neighbor and
                     the actions; http.rb, the API; config.rb, its file;
                     server.rb, the program
+pim/flow.rb         pim4r-flow (docs/flow.md): send and listen, JSON lines
 pim/capture.rb      pim4r capture (docs/capture.md): its options, tcpdump,
                     one JSON line per frame; not loaded by pim4r.rb
 pim/capture/        field.rb, a field's shape; pcap.rb, the pcap reader;
                     frame.rb, Ethernet or Linux cooked, IPv4 or IPv6;
                     dissect.rb, PIM walked from its octets
 igmp/               IGMP, after PIM-SM's step 5 (igmp.md)
-exe/                the programs: pim4rd, pim4r-cli, pim4r-sim, pim4r (capture)
+exe/                the programs: pim4rd, pim4r-cli, pim4r-sim, pim4r (capture),
+                    pim4r-flow
 Dockerfile          the images routescope builds: pim4r (pim4rd, pim4r-cli,
-                    pim4r-sim) and, with --target capture, pim4r-capture;
+                    pim4r-sim, pim4r-flow) and, with --target capture, pim4r-capture;
                     --target test runs the unit tier
 test/unit/          the unit tier: one test file per source file
 test/unit/docs/     tests that hold docs/ to the code
@@ -771,3 +774,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   run after it; the image job now tries Docker Hub, Google's mirror
   and AWS's mirror in turn, three rounds. 8b, `develop-pim4r` into
   `master`, is #31.
+- 2026-12-16: 8b merged as 2d9d4fc, routescope's pin (routescope #615).
+  routescope's views are `docs/design/pim-views.md` (approved
+  2026-12-16, routescope #618). Its first two answers are here:
+  `pim4r-sim` answers `GET /api/info` in `api.info`'s shape, and
+  `pim4r-flow` sends a multicast flow or counts it per receiver
+  (`docs/flow.md`), for routescope's delivery step.
