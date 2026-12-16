@@ -4,14 +4,16 @@ Step 4i: `pim4rd` and FRR's `pimd` in one topology, forwarding through
 the kernel (routescope `docs/design/pim-sm.md`, "Tests"). Each test runs
 in network namespaces, as root. It is the required mixed-vendor test of
 step 4's forwarding claims (routescope `protocol-conventions.md`,
-amendment 1). RP failover through FRR's BSR is step 5.
+amendment 1). Step 5d adds RP failover through FRR's BSR.
 
 - `test/interop/forwarding_test.rb`: section 3's three phases with
   static RPs, FRR as the RP and as the DR.
 - `test/interop/mixed_assert_test.rb`: an Assert between `pim4rd` and
   FRR, each case won by one of them.
+- `test/interop/rp_failover_test.rb`: RP failover through FRR's BSR, a
+  graceful stop and a crash (step 5d).
 
-CI runs both in the `interop` job, on Ubuntu's FRR package. On ospflab,
+CI runs them in the `interop` job, on Ubuntu's FRR package. On ospflab,
 AppArmor confines a native `pimd`, so the tests run FRR's image there,
 `quay.io/frrouting/frr:10.7.1`, its container's namespace taken into
 the lab with `ip netns attach` (`test/interop/frr_ns.rb`).
@@ -92,6 +94,47 @@ through B. Both A and B then forward on `bmid`, and the Assert begins.
   - Nothing is lost, and the last 20 packets come once at each
     receiver.
 
+## RP failover through FRR's BSR
+
+```
+src --sa/da-- D --dr/rd-- R --rl/lr-- L --lb/ba-- rcv
+              D --df/fd-- B --fl/lf-- L
+```
+
+D, R and L are `pim4rd`. B is FRR: the BSR, and a C-RP at priority 100
+for 239.0.0.0/8. R is the RP, a C-RP at priority 10 for the same range.
+L stays on the RP tree (`spt_switch: never`), so the RP's loss shows in
+delivery. The BSR stays up, so each case times the RP alone, as the
+design asks. Packets go every 0.5 s, numbered.
+
+Each case waits until traffic flows through R, then stops R's
+`pim4rd`. It times, after the failure:
+- when D and L take B as RP(G) from B's Bootstrap;
+- when L's (*,G) Join moves to B, and D's Registers;
+- when FRR's BSR drops R; this is when a poll by `vtysh` in the
+  container first saw it, so it only bounds FRR;
+- the packets lost: one run, and none twice.
+
+**A graceful stop** (TERM). R sends its C-RP-Adv with holdtime 0, then
+its Hellos with holdtime 0 (RFC 5059 3.2). FRR's BSR drops R and sends
+its Bootstrap at once (3.3). D and L took B 1.05 to 1.84 s after the
+stop, L's Join and D's Registers with them, and 3 packets were lost:
+FRR 10.5.1 and 10.7.1 on ospflab. On a machine at load 100 they took
+B at 3.1 s, and 6 packets were lost. The test allows 5 s.
+
+**A crash** (KILL). R sends nothing more, and its kernel's routes go
+with its socket, so delivery stops at once. FRR's BSR keeps R until its
+holdtime, 150 s, has run out since R's last C-RP-Adv (3.3). The test
+reads when that was from R's `show.bsr` just before the kill. D and L
+took B 1.0 to 3.7 s after the holdtime ran out at the BSR, and
+delivery came back with them. Meanwhile:
+- D's Register-Stop timer ran out after 46 to 81 s, and D registered
+  to the dead R again (RFC 7761 4.4.1);
+- L lost R as a neighbor after 92 to 98 s, R's Hello holdtime, and
+  its (*,G) Join had no upstream until B's Bootstrap came.
+
+The test allows from 1 s before the holdtime runs out to 8 s after.
+
 ## What FRR does
 
 Three behaviours, measured and read in FRR's source at `frr-10.7.1`,
@@ -165,7 +208,10 @@ then.
 ```sh
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/forwarding_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/mixed_assert_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/interop/rp_failover_test.rb
 ```
+
+The crash case takes about four minutes.
 
 They need `ethtool`. `PIM4R_FRR=native` or `image` picks how FRR runs;
 otherwise native when it can (`test/interop/lab.rb`). Without root or
