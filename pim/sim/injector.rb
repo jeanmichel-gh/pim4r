@@ -168,6 +168,9 @@ module PIM
           end }
       end
 
+      # The sequence of its last event, 0 before any.
+      def event_seq = @events.seq
+
       def events_since(params)
         n = Integer(params.fetch('since', 0))
         { seq: @events.seq, events: @events.since(n).map(&:to_h) }
