@@ -123,6 +123,12 @@ class RpFailover_Test < Test::Unit::TestCase
   def frr_rp = @frr.json('show ip pim rp-info json').find { |_rp, rows| rows.any? { _1['group'] == RANGE } }&.first
   def star_g = @ours[:l].call('show.mroutes', 'group' => G).find { _1['kind'] == 'star_g' }
 
+  # R's (*,G) joined on rl: R holds L's Join.
+  def r_joined?
+    row = @ours[:r].call('show.mroutes', 'group' => G).find { _1['kind'] == 'star_g' }
+    row.to_h.fetch('downstream', []).any? { _1['interface'] == 'rl' && _1['state'] == 'join' }
+  end
+
   def sg_register
     @ours[:d].call('show.mroutes', 'group' => G).find { _1['kind'] == 'sg' && _1['source'] == S }&.dig('register')
   end
@@ -156,9 +162,18 @@ class RpFailover_Test < Test::Unit::TestCase
   def fail_over(signal, seconds)
     topology
     wait_for(90, 'the RP-Set from the BSR at every router') do
-      [frr_rps, rps(@ours[:d]), rps(@ours[:l])].all? { _1 == [B, R] }
+      [frr_rps, rps(@ours[:d]), rps(@ours[:l]), rps(@ours[:r])].all? { _1 == [B, R] }
     end
     wait_for(20, "L's (*,G) Join toward R") { star_g&.dig('upstream', 'rpf') == '10.3.0.1 on lr' }
+    # R holds L's Join. B is L's neighbor, so L may take R as RP(G) from
+    # B's Bootstrap before R does. Then L's Join reaches R while R's RP(G)
+    # is still B, and R drops it (RFC 7761 4.5.1, rp_mismatch). L sends it
+    # again only after t_periodic, 60 s. Meanwhile R answers D's first
+    # Register with a Register-Stop, as its olist is empty, and the RP
+    # tree delivers nothing. Seen in 3 runs of 8 on ospflab, and in CI.
+    t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    wait_for(75, "R's (*,G) joined on rl") { r_joined? }
+    puts "  R held L's Join #{(Process.clock_gettime(Process::CLOCK_MONOTONIC) - t).round(1)} s after L joined toward R"
     count = (seconds / INTERVAL).to_i
     timeline = []
     age = nil

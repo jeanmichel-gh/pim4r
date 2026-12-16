@@ -107,6 +107,20 @@ L stays on the RP tree (`spt_switch: never`), so the RP's loss shows in
 delivery. The BSR stays up, so each case times the RP alone, as the
 design asks. Packets go every 0.5 s, numbered.
 
+**R must hold L's Join before the traffic starts.** B, the BSR, is L's
+neighbor, and R hears B's Bootstrap only through D or L. So L can take
+R as RP(G) before R does. L's Join(*,G) then reaches R while R's RP(G)
+is still B, and R drops it, as RFC 7761 4.5.1 asks (`rp_mismatch`).
+L sends it again only after t_periodic, 60 s. Until then R's olist for
+G is empty: R answers D's first Register with a Register-Stop, and the
+RP tree delivers nothing. Captured on ospflab in 3 runs of 8: R took
+one Register, sent the Register-Stop 6 ms later, and forwarded nothing;
+the receiver got nothing until B took over after the failure. The same
+loss failed CI's interop job on `develop-pim4r` at ec9ab96. So each
+case also waits for R's RP-Set and for R's (*,G) joined on `rl`, up to
+75 s. With that wait, 10 runs of 10 passed; one met the race and
+waited 60.0 s for L's periodic Join.
+
 Each case waits until traffic flows through R, then stops R's
 `pim4rd`. It times, after the failure:
 - when D and L take B as RP(G) from B's Bootstrap;

@@ -120,6 +120,19 @@ jobs:
         run: |
           docker images --digests --format '{{.Repository}}:{{.Tag}} {{.Digest}}' 2>/dev/null | grep -i frr || echo "no FRR image"
           dpkg-query -W -f='native frr ${Version}\n' frr 2>/dev/null || echo "no native FRR"
+      # A failed mixed-vendor test keeps its pim4rds' logs, in
+      # /tmp/pim4r-mixed* (test/interop/pim4rds.rb), root's. They go with
+      # the run, so a loss seen only here can be read.
+      - name: The pim4rd logs of a failed test
+        if: failure()
+        run: sudo chmod -R a+rX /tmp/pim4r-mixed* 2>/dev/null || echo "no logs kept"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pim4rd-logs
+          path: /tmp/pim4r-mixed*/
+          retention-days: 14
+          if-no-files-found: ignore
 
   # The unit tier. Branch protection requires each of ruby 3.2 to 4.0
   # on master and develop-pim4r.
