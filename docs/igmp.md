@@ -86,8 +86,11 @@ The owner decided these on the review of #36 (2026-12-19).
   100 ms after another does not spend the first source's retry 900 ms
   early. Retransmissions due at the same time go in one message, split
   by the S flag. A record that asks again for the group, a host's
-  retransmitted `TO_IN({})`, sends another Q(G) and starts its count
-  again. 6.6.3.2's note, that the S-set Group-and-Source Query may be
+  retransmitted `TO_IN({})`, sends nothing new while the Group Timer is
+  still at LMQT: the pending Q(G) keeps its time, so a host keeps its
+  whole Max Response Time before the group expires. Once a report has
+  raised the Group Timer, a new `TO_IN({})` lowers it and starts the
+  Queries again, as a source's do. 6.6.3.2's note, that the S-set Group-and-Source Query may be
   left out when a Q(G) goes at the same time, is not taken.
 - **The querier.** Each lower router heard in a General Query has its
   own Other Querier Present timer. The querier is the lowest whose timer

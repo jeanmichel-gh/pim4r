@@ -272,6 +272,33 @@ class IgmpGroup_Test < Test::Unit::TestCase
     assert_equal({ '10.0.0.3' => 13.5 }, g.sources.reject { |_, t| t <= 12.5 })
   end
 
+  # 6.6.3.1: a second "Send Q(G)" while the Group Timer is still at
+  # LMQT, a host's retransmitted TO_IN({}), is already being asked: the
+  # pending Query keeps its time, so a host has its whole Max Response
+  # Time to answer before the group expires.
+  def test_a_second_to_in_keeps_the_group_query
+    g = exclude_state([], [])
+    assert_equal [[[], false]], queries(g.record(:to_in, [], now: 10.0))
+    assert_empty queries(g.record(:to_in, [], now: 10.9))
+    assert_equal 11.0, g.next_due
+    assert_equal [[[], false]], queries(g.tick(11.0))
+    assert_equal 12.0, g.group_timer
+    assert_empty queries(g.tick(12.0))
+    assert_true g.empty?
+  end
+
+  # When a report raised the Group Timer meanwhile, a new TO_IN({})
+  # lowers it again, and its Queries start again from now.
+  def test_a_to_in_after_a_report_starts_again
+    g = exclude_state([], [])
+    g.record(:to_in, [], now: 10.0)
+    g.record(:is_ex, [], now: 10.5)
+    assert_equal [[[], false]], queries(g.record(:to_in, [], now: 10.9))
+    assert_equal 12.9, g.group_timer
+    assert_empty queries(g.tick(11.0))
+    assert_equal [[[], false]], queries(g.tick(11.9))
+  end
+
   # A Group Specific Query and a Group-and-Source one keep their own
   # times too.
   def test_group_and_source_queries_keep_their_time
@@ -292,8 +319,7 @@ class IgmpGroup_Test < Test::Unit::TestCase
     assert_equal 280.5, g.group_timer
   end
 
-  # LMQC Queries in all, LMQI apart (6.6.3), and a Query for each record
-  # that asks: a second TO_IN starts the count again.
+  # LMQC Queries in all, LMQI apart (6.6.3).
   def test_query_count
     g = group(timers: Timers.new(last_member_query_count: 3))
     g.record(:to_ex, [], now: 0.0)
