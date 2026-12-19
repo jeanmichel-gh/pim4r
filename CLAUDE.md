@@ -61,9 +61,13 @@ is not `master`.
   it.
 - Every merge is a merge commit. The repository allows nothing else.
 - CI runs on pull requests into either branch, and on pushes to both.
-  Both branches require its checks and cannot be deleted. No review is
-  required. `master` refuses a force push; `develop-pim4r` takes one,
-  for the rebase below, and only for that.
+  Both branches require a pull request and the four unit jobs, ruby 3.2
+  to 4.0, and cannot be deleted. No review is required. `master`
+  refuses a force push; `develop-pim4r` allows one, for the rebase
+  below, and only for that. But the pull request rule refuses every
+  direct push, the rebase's too: on 2026-12-19 GitHub declined it before
+  #34, so `develop-pim4r` went into `master` without it. The rebase
+  waits until the owner lets that push through.
 - **`develop-pim4r` is rebased onto `master`** whenever `master` has
   moved, and before the merge into `master`, keeping each topic's merge
   commit (develop-branch.md, rule 8):
@@ -185,13 +189,21 @@ pim/capture.rb      pim4r capture (docs/capture.md): its options, tcpdump,
 pim/capture/        field.rb, a field's shape; pcap.rb, the pcap reader;
                     frame.rb, Ethernet or Linux cooked, IPv4 or IPv6;
                     dissect.rb, PIM walked from its octets
-igmp/               IGMP, after PIM-SM's step 5 (igmp.md)
+igmp.rb             IGMP alone: require 'igmp'; pim4r.rb loads it too
+igmp/               IGMP (routescope docs/design/igmp.md), knowing nothing of
+                    PIM: codec.rb, IGMP::Codec, the checksum and RFC 9776
+                    4.1.1's time codes; message.rb, IGMP::Message, the
+                    registry and Message::Unknown; query.rb, the Query of
+                    all three versions; report.rb, the v1 and v2 Reports
+                    and the Leave; v3_report.rb, the v3 Report and its
+                    GroupRecord; validation.rb, IGMP::Validation
 exe/                the programs: pim4rd, pim4r-cli, pim4r-sim, pim4r (capture),
                     pim4r-flow
 Dockerfile          the images routescope builds: pim4r (pim4rd, pim4r-cli,
                     pim4r-sim, pim4r-flow) and, with --target capture, pim4r-capture;
                     --target test runs the unit tier
-test/unit/          the unit tier: one test file per source file
+test/unit/          the unit tier: one test file per source file;
+                    test/unit/igmp/ for igmp/
 test/unit/docs/     tests that hold docs/ to the code
 test/functional/    the functional tier: programs in one process;
                     section_three_test.rb, RFC 7761 section 3 on Net;
@@ -220,7 +232,10 @@ test/support/       helpers for the tests; netns.rb, the kernel tier's
                     fault_matrix.rb, the matrix's cells and document
 test/fixtures/      captures of FRR's pimd and pim6d, tcpdump's line for
                     each packet (*.tcpdump.txt), and record-frr.sh,
-                    which records them; frr-routes/, FRR's route table
+                    which records them; igmp.pcap, FRR's Queries and
+                    Linux hosts' Reports at v1 to v3, by record-igmp.sh;
+                    igmp-crafted.pcap, the codec's edge cases, by
+                    record-igmp-crafted.rb; frr-routes/, FRR's route table
                     with OSPF, IS-IS, connected and static routes, and
                     record.sh; producers/, FRR's assert metrics beside
                     ospfd's and isisd's routes one hop on, and record.sh
@@ -564,11 +579,10 @@ joins.
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR, #22; 5c the wire check both ways against FRR, #23; 5d RP failover through FRR's BSR, `docs/mixed-vendor.md`, #24 |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md`, #27 |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Built, #28: 7a `pim4r-sim`, `docs/sim.md`; 7b the fault matrix against `pim4rd`, `docs/fault-matrix.md` |
-| 8. routescope: the integration, then a pull request per view | In parts: 8a the image, `pim4r` and `pim4r-capture`, here; 8b `develop-pim4r` into `master`; 8c routescope's pin, checkout and images; the views after |
-| `develop-pim4r` into `master` | After step 7 |
-| 8. routescope: the integration, then its views | Waits for the merge into `master` |
-| 9. pim-lab and pim-frr | Not started |
-| IGMP, `igmp.md`'s steps 1 to 4 | After step 5 |
+| 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
+| `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
+| 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
+| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35 |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -780,3 +794,17 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   `pim4r-sim` answers `GET /api/info` in `api.info`'s shape, and
   `pim4r-flow` sends a multicast flow or counts it per receiver
   (`docs/flow.md`), for routescope's delivery step.
+- 2026-12-19: #33 merged into `develop-pim4r`, then `develop-pim4r`
+  into `master` again as d0ad4d2 (#34), routescope's pin since its
+  #644. Rule 8's rebase replayed only #33's commits, to the same tree,
+  and GitHub declined its push: both branches require a pull request
+  ("Branches"). #34 merged at once when auto-merge was set: its four
+  required unit jobs had passed, while its kernel and interop jobs ran
+  on; each had passed on the same tree in #33.
+- 2026-12-19: IGMP's step 1, opened as #35: the codec of all three
+  versions, `IGMP::Validation` and the catalog's entries, held to what
+  FRR 10.7.1's pimd and Linux hosts sent (`test/fixtures/igmp.pcap`)
+  and to tcpdump's line for every message, the codec's edge cases
+  included. Validation adds four findings to `igmp.md`'s table, where
+  the RFCs say what to do or nothing: `truncated`, `bad_length`,
+  `additional_data` and `newer_querier`.

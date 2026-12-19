@@ -56,7 +56,7 @@ class BuildingObjectsDoc_Test < Test::Unit::TestCase
   end
 
   def test_the_classes_listed_are_the_codec_classes
-    listed = DOC.scan(/^- `(PIM::[\w:]+)`$/).flatten.sort
+    listed = DOC.scan(/^- `((?:PIM|IGMP)::[\w:]+)`$/).flatten.sort
     assert_equal ToHashCatalog.codec_classes.map(&:name).sort, listed
   end
 

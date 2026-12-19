@@ -1,0 +1,76 @@
+igmp v3 report, 3 group record(s)
+igmp v3 report, 3 group record(s)
+igmp v3 report, 3 group record(s)
+igmp v3 report, 3 group record(s)
+igmp query v3 [max resp time 5.0s]
+igmp query v2 [max resp time 50]
+igmp v2 report 224.0.0.106
+igmp v2 report 224.0.0.22
+igmp v3 report, 1 group record(s)
+igmp v2 report 239.2.2.2
+igmp v3 report, 3 group record(s)
+igmp v3 report, 1 group record(s)
+igmp v1 report 239.4.4.4
+igmp v3 report, 1 group record(s)
+igmp query v3 [max resp time 1.0s] [gaddr 239.1.1.1, 1 source(s)]
+igmp v3 report, 1 group record(s)
+igmp v3 report, 1 group record(s)
+igmp v3 report, 1 group record(s)
+igmp query v3 [max resp time 1.0s] [gaddr 239.1.1.1, 1 source(s)]
+igmp v2 report 224.0.0.2
+igmp v3 report, 1 group record(s)
+igmp v2 report 224.0.0.13
+igmp v3 report, 1 group record(s)
+igmp v3 report, 1 group record(s)
+igmp v3 report, 1 group record(s)
+igmp v3 report, 1 group record(s)
+igmp query v3 [max resp time 1.0s] [gaddr 232.1.1.1, 1 source(s)]
+igmp v2 report 239.2.2.2
+igmp v3 report, 1 group record(s)
+igmp query v3 [max resp time 1.0s] [gaddr 232.1.1.1, 1 source(s)]
+igmp query v3 [max resp time 5.0s]
+igmp query v2 [max resp time 50]
+igmp v2 report 224.0.0.22
+igmp v3 report, 1 group record(s)
+igmp v1 report 239.4.4.4
+igmp v3 report, 1 group record(s)
+igmp v2 report 239.2.2.2
+igmp v3 report, 1 group record(s)
+igmp query v3 [max resp time 1.0s] [gaddr 239.1.1.1, 1 source(s)]
+igmp query v3 [max resp time 1.0s] [gaddr 239.1.1.1]
+igmp v2 report 224.0.0.13
+igmp v3 report, 3 group record(s)
+igmp v3 report, 2 group record(s)
+igmp v3 report, 1 group record(s)
+igmp query v3 [max resp time 1.0s] [gaddr 239.1.1.1, 1 source(s)]
+igmp query v3 [max resp time 1.0s] [gaddr 239.1.1.1]
+igmp query v3 [max resp time 1.0s] [gaddr 239.1.1.1]
+igmp v2 report 224.0.0.106
+igmp v3 report, 1 group record(s)
+igmp v2 report 224.0.0.2
+igmp query v3 [max resp time 1.0s] [gaddr 239.1.1.1]
+igmp leave 239.2.2.2
+igmp query v2 [max resp time 10] [gaddr 239.2.2.2]
+igmp query v2 [max resp time 10] [gaddr 239.2.2.2]
+igmp query v2 [max resp time 10] [gaddr 239.2.2.2]
+igmp query v2 [max resp time 10] [gaddr 239.2.2.2]
+igmp query v3 [max resp time 5.0s]
+igmp query v2 [max resp time 50]
+igmp v2 report 224.0.0.13
+igmp v3 report, 1 group record(s)
+igmp v2 report 224.0.0.106
+igmp v1 report 239.4.4.4
+igmp v3 report, 3 group record(s)
+igmp v2 report 224.0.0.22
+igmp v2 report 224.0.0.2
+igmp v3 report, 2 group record(s)
+igmp query v3 [max resp time 5.0s]
+igmp query v2 [max resp time 50]
+igmp v3 report, 1 group record(s)
+igmp v2 report 224.0.0.2
+igmp v3 report, 2 group record(s)
+igmp v2 report 224.0.0.13
+igmp v2 report 224.0.0.106
+igmp v2 report 224.0.0.22
+igmp v3 report, 3 group record(s)
+igmp v1 report 239.4.4.4
