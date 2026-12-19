@@ -287,6 +287,19 @@ class IgmpGroup_Test < Test::Unit::TestCase
     assert_true g.empty?
   end
 
+  # The same after the last retry: the Group Timer still at LMQT, a
+  # duplicate TO_IN({}) at 11.5 starts nothing that 12 would cut short.
+  def test_a_to_in_after_the_last_retry
+    g = exclude_state([], [])
+    g.record(:to_in, [], now: 10.0)
+    g.tick(11.0)
+    assert_empty queries(g.record(:to_in, [], now: 11.5))
+    assert_nil g.next_due.then { _1 && _1 < 12.0 ? _1 : nil }
+    assert_equal 12.0, g.group_timer
+    assert_empty queries(g.tick(12.0))
+    assert_true g.empty?
+  end
+
   # When a report raised the Group Timer meanwhile, a new TO_IN({})
   # lowers it again, and its Queries start again from now.
   def test_a_to_in_after_a_report_starts_again

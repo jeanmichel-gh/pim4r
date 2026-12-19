@@ -354,16 +354,16 @@ module IGMP
     end
 
     # "Send Q(G)" (6.6.3.1): the Group Timer lowered to LMQT, a Group
-    # Specific Query at once, and LMQC - 1 more. While the Group Timer is
-    # still at or below LMQT from the last, its Queries are already
-    # being sent and keep their times, as a source's do in
-    # query_sources: starting them again would leave a host less than
+    # Specific Query at once, and LMQC - 1 more. Only when that lowers
+    # the Group Timer, as query_sources does for a source: while it is
+    # still at or below LMQT from the last, its Queries were sent or are
+    # being sent, and starting them again would leave a host less than
     # the Max Response Time before the group expires.
     def query_group(now, querier)
       return [] unless querier
 
       lmqt = now + timers.last_member_query_time
-      return [] if @group_query && !(@group_timer && @group_timer > lmqt)
+      return [] unless @group_timer && @group_timer > lmqt
 
       lower_group_timer(lmqt)
       @group_query = [now, timers.last_member_query_count_value]
