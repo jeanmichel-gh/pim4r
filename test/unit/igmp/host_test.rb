@@ -239,11 +239,22 @@ class IgmpHost_Test < Test::Unit::TestCase
     settle(h, 5.0)
     a = h.receive(Query.new(version: 2), src: '10.0.0.1', now: 10.0)
     assert_equal [Host::CompatibilityChange.new(3, 2)], a
-    assert_equal 360.0, h.v2_querier_until
+    assert_equal 270.0, h.v2_querier_until
     s = h.tick(h.next_due).grep(Send)
     assert_equal [[Report, 2, G, G]], s.map { [_1.message.class, _1.message.version, _1.message.group, _1.dst] }
-    assert_equal [Host::CompatibilityChange.new(2, 3)], h.tick(360.0)
+    assert_equal [Host::CompatibilityChange.new(2, 3)], h.tick(270.0)
     assert_equal 3, h.compatibility
+  end
+
+  # 8.12 as Linux 7.0 has it: the host's own QRI, whatever the Max
+  # Response Time of the v2 Query heard. 2 s here: 9776's text would
+  # give 280 s, the Query's own time 262 s.
+  def test_v2_query_max_resp_plays_no_part
+    h = host
+    h.receive(Query.new(version: 2, max_resp: 2.0), src: '10.0.0.1', now: 10.0)
+    assert_equal 270.0, h.v2_querier_until
+    h.receive(Query.new(version: 1), src: '10.0.0.1', now: 20.0)
+    assert_equal 280.0, h.v1_querier_until
   end
 
   # 7.2.1 (igmp.md): a v2 Group Specific Query is answered and leaves the
@@ -266,9 +277,9 @@ class IgmpHost_Test < Test::Unit::TestCase
     h.receive(Query.new(version: 1), src: '10.0.0.1', now: 10.0)
     h.receive(Query.new(version: 2), src: '10.0.0.1', now: 11.0)
     assert_equal 1, h.compatibility
-    assert_equal 360.0, h.v1_querier_until
+    assert_equal 270.0, h.v1_querier_until
     assert_equal [1], h.tick(h.next_due).grep(Send).map { _1.message.version }
-    assert_equal [Host::CompatibilityChange.new(1, 2)], h.tick(360.0)
+    assert_equal [Host::CompatibilityChange.new(1, 2)], h.tick(270.0)
   end
 
   # 7.2.1: a mode change cancels the pending answers and retransmissions.
@@ -279,7 +290,7 @@ class IgmpHost_Test < Test::Unit::TestCase
     h.receive(Query.new(version: 2, group: G), src: '10.0.0.1', now: 0.1)
     h.receive(Query.new(version: 2), src: '10.0.0.1', now: 0.2)
     assert_equal 1, h.tick(h.next_due).grep(Send).size
-    assert_nil h.next_due.then { _1 && _1 < 300 ? _1 : nil }
+    assert_nil h.next_due.then { _1 && _1 < 200 ? _1 : nil }
   end
 
   # 7.2.1's option: hosts that stay in v3.
@@ -290,17 +301,18 @@ class IgmpHost_Test < Test::Unit::TestCase
   end
 
   # RFC 2236 3 in v2 mode: a join sends a Report at once and Robustness
-  # - 1 more within the Unsolicited Report Interval; a leave sends a
-  # Leave to 224.0.0.2, since this host reported last.
+  # - 1 more within RFC 2236's Unsolicited Report Interval, 10 s (8.10),
+  # not v3's 1 s; a leave sends a Leave to 224.0.0.2, since this host
+  # reported last.
   def test_v2_join_and_leave
     h = host
     h.receive(Query.new(version: 2), src: '10.0.0.1', now: 0.0)
     s = h.listen(G, :include, [A], now: 1.0).grep(Send)
     assert_equal [[2, G, G]], s.map { [_1.message.version, _1.message.group, _1.dst] }
-    assert_equal 1.5, h.next_due
-    assert_equal 1, h.tick(1.5).grep(Send).size
-    assert_nil h.next_due.then { _1 && _1 < 300 ? _1 : nil }
-    s = h.listen(G, :include, [], now: 5.0).grep(Send)
+    assert_equal 6.0, h.next_due
+    assert_equal 1, h.tick(6.0).grep(Send).size
+    assert_nil h.next_due.then { _1 && _1 < 200 ? _1 : nil }
+    s = h.listen(G, :include, [], now: 10.0).grep(Send)
     assert_equal [[Leave, G, '224.0.0.2']], s.map { [_1.message.class, _1.message.group, _1.dst] }
   end
 
@@ -344,8 +356,18 @@ class IgmpHost_Test < Test::Unit::TestCase
     h = host
     h.receive(Query.new(version: 1), src: '10.0.0.1', now: 0.0)
     h.listen(G, :exclude, [], now: 1.0)
-    settle(h, 2.0)
-    assert_empty h.listen(G, :include, [], now: 5.0).grep(Send)
+    assert_equal 6.0, h.next_due
+    settle(h, 20.0)
+    assert_empty h.listen(G, :include, [], now: 25.0).grep(Send)
+  end
+
+  # Back in v3 mode the window is v3's 1 s again.
+  def test_v3_window_again
+    h = host
+    h.receive(Query.new(version: 2), src: '10.0.0.1', now: 0.0)
+    h.tick(260.0)
+    h.listen(G, :exclude, [], now: 261.0)
+    assert_equal 261.5, h.next_due
   end
 
   # Current-State Records are packed into Reports of at most 1476 octets.
@@ -359,5 +381,45 @@ class IgmpHost_Test < Test::Unit::TestCase
     assert_equal 2, s.size
     assert_true(s.all? { _1.message.encode.bytesize <= Host::MAX_OCTETS })
     assert_equal groups.sort, s.flat_map { _1.message.records.map(&:group) }.sort
+  end
+
+  SOURCES = (1..10).map { "10.9.8.#{_1}" }.freeze
+
+  def report_records(actions)
+    actions.grep(Send).map { |s| s.message.records.map { [_1.type, _1.sources] } }
+  end
+
+  # 4.2.17: a record too big for one Report, of any type but IS_EX and
+  # TO_EX, is split, each part in a Report of its own. 40 octets hold
+  # 6 sources: 8 for the Report, 8 for the record.
+  def test_an_oversized_record_is_split
+    h = host(max_octets: 40)
+    a = h.listen(G, :include, SOURCES, now: 0.0)
+    assert_equal [[[:allow, SOURCES[0, 6]]], [[:allow, SOURCES[6, 4]]]], report_records(a)
+    assert_true(a.grep(Send).all? { _1.message.encode.bytesize <= 40 })
+    settle(h, 5.0)
+    h.receive(Query.new(version: 3), src: '10.0.0.1', now: 10.0)
+    assert_equal [[[:is_in, SOURCES[0, 6]]], [[:is_in, SOURCES[6, 4]]]], report_records(h.tick(h.next_due))
+    a = h.listen(G, :include, [], now: 20.0)
+    assert_equal [[[:block, SOURCES[0, 6]]], [[:block, SOURCES[6, 4]]]], report_records(a)
+  end
+
+  # 4.2.17: an IS_EX or TO_EX too big is one record with the sources that
+  # fit, the same ones each time: the first in address order.
+  def test_an_oversized_exclude_is_cut
+    h = host(max_octets: 40)
+    a = h.listen(G, :exclude, SOURCES.reverse, now: 0.0)
+    assert_equal [[[:to_ex, SOURCES[0, 6]]]], report_records(a)
+    assert_equal [[[:to_ex, SOURCES[0, 6]]]], report_records(h.tick(h.next_due))
+    settle(h, 5.0)
+    h.receive(Query.new(version: 3), src: '10.0.0.1', now: 10.0)
+    assert_equal [[[:is_ex, SOURCES[0, 6]]]], report_records(h.tick(h.next_due))
+  end
+
+  # The budget is the interface's; it must hold a record with a source.
+  def test_max_octets
+    assert_equal 1476, host.max_octets
+    assert_equal 9000 - 24, host(max_octets: 9000 - 24).max_octets
+    assert_raise(ArgumentError) { host(max_octets: 19) }
   end
 end

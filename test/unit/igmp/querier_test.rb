@@ -90,18 +90,29 @@ class IgmpQuerier_Test < Test::Unit::TestCase
     assert_false q.querier?
   end
 
-  # Of two lower routers the lower is querier, and the other takes over
-  # when it goes quiet.
+  # Of two lower routers the lower is querier, and the next takes over
+  # when it goes quiet, while this router stays silent. When both have
+  # gone, this one queries at once, at the Query Interval it adopted
+  # (4.1.7): 60 s from 10.0.0.1, whose Other Querier Present Interval is
+  # then 2 x 60 + 5 = 125 s.
   def test_two_lower_routers
     q = querier
     q.receive(general, src: '10.0.0.1', now: 1.0)
     q.receive(general, src: '10.0.0.0', now: 2.0)
     assert_equal '10.0.0.0', q.querier
-    q.receive(general, src: '10.0.0.1', now: 200.0)
+    q.receive(general(qqi: 60), src: '10.0.0.1', now: 200.0)
+    assert_equal '10.0.0.0', q.querier
     a = q.tick(257.0)
     assert_equal [Querier::QuerierChange.new('10.0.0.0', '10.0.0.1')], a
-    q.tick(455.0)
+    assert_false q.querier?
+    assert_nil q.general_at
+    assert_equal 325.0, q.next_due
+    a = q.tick(325.0)
+    assert_equal Querier::QuerierChange.new('10.0.0.1', '10.0.0.2'), a.first
+    assert_equal [[3, '224.0.0.1']], sends(a).map { [_1.message.version, _1.dst] }
+    assert_equal 60, sends(a).first.message.qqi
     assert_true q.querier?
+    assert_equal 385.0, q.next_due
   end
 
   # 4.1.6, 4.1.7, 8.4, 8.5, 8.9, 8.10 (igmp.md's slow_querier): a lower

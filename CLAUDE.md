@@ -819,4 +819,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   Tables 11 to 14, and a fourth class, `Router`, one interface's
   `Querier` and `Group`s, which pim4rd will run. A first functional
   test puts two routers and their hosts on a LAN in memory. The choices
-  the RFCs leave are in `docs/igmp.md`.
+  the RFCs leave are in `docs/igmp.md`. On the owner's review the same
+  day: each specific Query keeps its own retransmission time; a host's
+  Older Version Querier Present Interval is Linux's 260 s, not 9776
+  8.12's text, measured twice on ospflab; RFC 2236's 10 s window in the
+  older modes; and 4.2.17's split and cut records, in a budget the
+  interface gives.

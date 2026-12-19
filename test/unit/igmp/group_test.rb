@@ -238,18 +238,49 @@ class IgmpGroup_Test < Test::Unit::TestCase
   end
 
   # 6.6.3.2: a source whose timer a report raised during its queries is
-  # queried with S set; the others with S clear, in a second message.
-  # Queries pending for the group merge: a new one sends every pending
-  # source at once, and that counts as one of their LMQC.
+  # retransmitted with S set; the others with S clear, in a second
+  # message when both are due at once.
   def test_source_queries_split_on_s
     g = include_state('10.0.0.1', '10.0.0.2')
     assert_equal [[['10.0.0.1'], false]], queries(g.record(:block, ['10.0.0.1'], now: 10.0))
     assert_empty queries(g.record(:allow, ['10.0.0.1'], now: 10.2))
-    a = g.record(:block, ['10.0.0.2'], now: 10.5)
-    assert_equal [[['10.0.0.1'], true], [['10.0.0.2'], false]], queries(a)
-    assert_equal [[['10.0.0.2'], false]], queries(g.tick(11.5))
-    assert_empty queries(g.tick(12.5))
+    assert_equal [[['10.0.0.1'], true]], queries(g.tick(11.0))
+    assert_equal({ '10.0.0.1' => 280.2, '10.0.0.2' => 270.0 }, g.sources)
+    g = include_state('10.0.0.1', '10.0.0.2')
+    g.record(:block, ['10.0.0.1', '10.0.0.2'], now: 10.0)
+    g.record(:allow, ['10.0.0.1'], now: 10.2)
+    assert_equal [[['10.0.0.1'], true], [['10.0.0.2'], false]], queries(g.tick(11.0))
+    assert_empty queries(g.tick(12.0))
     assert_equal({ '10.0.0.1' => 280.2 }, g.sources)
+  end
+
+  # 6.6.3: a new "Send Q" goes at once, for its own sources only; a
+  # source already pending keeps its retransmission LMQI after its last,
+  # and retransmissions due together go in one message. A second BLOCK
+  # 0.1 s after the first does not spend the first source's retry early.
+  def test_retransmissions_keep_their_time
+    g = include_state('10.0.0.1', '10.0.0.2', '10.0.0.3')
+    assert_equal [[['10.0.0.1'], false]], queries(g.record(:block, ['10.0.0.1'], now: 10.0))
+    assert_equal [[['10.0.0.2'], false]], queries(g.record(:block, ['10.0.0.2'], now: 10.1))
+    assert_equal 11.0, g.next_due
+    assert_equal [[['10.0.0.1'], false]], queries(g.tick(11.0))
+    assert_equal [[['10.0.0.2'], false]], queries(g.tick(11.1))
+    assert_equal [[['10.0.0.3'], false]], queries(g.record(:block, ['10.0.0.3'], now: 11.5))
+    assert_empty queries(g.tick(12.0))
+    assert_equal({ '10.0.0.2' => 12.1, '10.0.0.3' => 13.5 }, g.sources)
+    assert_equal [[['10.0.0.3'], false]], queries(g.tick(12.5))
+    assert_equal({ '10.0.0.3' => 13.5 }, g.sources.reject { |_, t| t <= 12.5 })
+  end
+
+  # A Group Specific Query and a Group-and-Source one keep their own
+  # times too.
+  def test_group_and_source_queries_keep_their_time
+    g = exclude_state(['10.0.0.1'], [])
+    assert_equal [[['10.0.0.1'], false]], queries(g.record(:block, ['10.0.0.1'], now: 10.0))
+    a = g.record(:to_in, ['10.0.0.1'], now: 10.4)
+    assert_equal [[[], false]], queries(a)
+    assert_equal [[['10.0.0.1'], true]], queries(g.tick(11.0))
+    assert_equal [[[], false]], queries(g.tick(11.4))
   end
 
   # 6.6.3.1: a Q(G) after the Group Timer was raised again goes with S set.

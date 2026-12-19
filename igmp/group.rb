@@ -90,8 +90,10 @@ module IGMP
       @sources = {}
       @v1_host_until = nil
       @v2_host_until = nil
-      @group_query_left = 0
-      @source_query_left = {}
+      # 6.6.3's Queries still to send: the Group Specific Query's, and
+      # each source's, as [when the next goes, how many are left].
+      @group_query = nil
+      @source_queries = {}
       @query_at = nil
       @compatibility = 3
     end
@@ -344,7 +346,7 @@ module IGMP
       return [] if fresh.empty?
 
       fresh.each do |s|
-        @source_query_left[s] = t.last_member_query_count_value
+        @source_queries[s] = [now, t.last_member_query_count_value]
         @sources[s] = lmqt
       end
       @send_now = true
@@ -357,7 +359,7 @@ module IGMP
       return [] unless querier
 
       lower_group_timer(now + timers.last_member_query_time)
-      @group_query_left = timers.last_member_query_count_value
+      @group_query = [now, timers.last_member_query_count_value]
       @send_now = true
       []
     end
@@ -371,28 +373,39 @@ module IGMP
       @sources[s] = at if @sources[s] && @sources[s] > at
     end
 
-    # What is pending, sent now: the Group Specific Query with S set
-    # when the Group Timer is above LMQT, and the Group-and-Source
-    # Specific Queries in two, S set for the sources above LMQT and S
-    # clear for the others, each left out when it has none (6.6.3).
+    # The Queries due now: the Group Specific Query, with S set when the
+    # Group Timer is above LMQT, and the sources due, in two
+    # Group-and-Source Specific Queries, S set for those above LMQT and S
+    # clear for the others, each left out when it has none (6.6.3). Each
+    # keeps its own time: a new "Send Q" goes at once for its own
+    # sources, and a pending one's next stays LMQI after its last, so
+    # only Queries due at the same time are merged.
     def send_queries(now)
       t = timers
       lmqt = now + t.last_member_query_time
       out = []
-      if @group_query_left.positive?
+      if @group_query && @group_query[0] <= now
         out << specific([], now, s: !@group_timer.nil? && @group_timer > lmqt)
-        @group_query_left -= 1
+        @group_query = next_query(@group_query, now)
       end
-      @source_query_left.select! { |s, _| @sources[s] }
-      unless @source_query_left.empty?
-        above, below = @source_query_left.keys.partition { @sources[_1] > lmqt }
+      @source_queries.select! { |s, _| @sources[s] }
+      due = @source_queries.select { |_, (at, _)| at <= now }.keys
+      unless due.empty?
+        above, below = due.partition { @sources[_1] > lmqt }
         out << specific(above, now, s: true) unless above.empty?
         out << specific(below, now, s: false) unless below.empty?
-        @source_query_left.transform_values! { _1 - 1 }.reject! { |_, n| n.zero? }
+        due.each do |s|
+          left = next_query(@source_queries[s], now)
+          left ? @source_queries[s] = left : @source_queries.delete(s)
+        end
       end
-      pending = @group_query_left.positive? || !@source_query_left.empty?
-      @query_at = pending ? now + t.last_member_query_interval : nil
+      @query_at = [@group_query&.first, *@source_queries.values.map(&:first)].compact.min
       out
+    end
+
+    # After a Query is sent: the next LMQI later while any is left.
+    def next_query((_, left), now)
+      left > 1 ? [now + timers.last_member_query_interval, left - 1] : nil
     end
 
     def specific(sources, now, s:)
@@ -420,7 +433,7 @@ module IGMP
         if @group_timer && @group_timer <= now
           @mode = :include
           @group_timer = nil
-          @group_query_left = 0
+          @group_query = nil
           @sources.select! { |_, t| t }
         end
       end

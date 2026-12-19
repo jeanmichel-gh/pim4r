@@ -35,16 +35,17 @@ module IGMP
   # 8 says must hold: a robustness of at least 1, and a Query Response
   # Interval below the Query Interval (8.3).
   class Timers
-    # 8.1, 8.2, 8.3, 8.8, 8.11.
+    # 8.1, 8.2, 8.3, 8.8, 8.11; and RFC 2236 8.10.
     ROBUSTNESS = 2
     QUERY_INTERVAL = 125
     QUERY_RESPONSE_INTERVAL = 10.0
     LAST_MEMBER_QUERY_INTERVAL = 1.0
     UNSOLICITED_REPORT_INTERVAL = 1.0
+    V2_UNSOLICITED_REPORT_INTERVAL = 10.0
 
     FIELDS = %i[robustness query_interval query_response_interval last_member_query_interval
                 last_member_query_count startup_query_interval startup_query_count
-                unsolicited_report_interval].freeze
+                unsolicited_report_interval v2_unsolicited_report_interval].freeze
 
     attr_reader(*FIELDS)
 
@@ -56,11 +57,14 @@ module IGMP
     # startup_query_interval        8.6; a quarter of the Query Interval when nil
     # startup_query_count           8.7; the robustness when nil
     # unsolicited_report_interval   8.11, a host's
+    # v2_unsolicited_report_interval  RFC 2236 8.10's, a host's in v1 and v2
+    #                               modes; Linux's igmpv2_unsolicited_report_interval
     def initialize(robustness: ROBUSTNESS, query_interval: QUERY_INTERVAL,
                    query_response_interval: QUERY_RESPONSE_INTERVAL,
                    last_member_query_interval: LAST_MEMBER_QUERY_INTERVAL, last_member_query_count: nil,
                    startup_query_interval: nil, startup_query_count: nil,
-                   unsolicited_report_interval: UNSOLICITED_REPORT_INTERVAL)
+                   unsolicited_report_interval: UNSOLICITED_REPORT_INTERVAL,
+                   v2_unsolicited_report_interval: V2_UNSOLICITED_REPORT_INTERVAL)
       raise ArgumentError, "robustness #{robustness.inspect} is not a whole number of 1 or more (8.1)" \
         unless robustness.is_a?(Integer) && robustness >= 1
       raise ArgumentError, "query_response_interval #{query_response_interval} is not below " \
@@ -74,6 +78,7 @@ module IGMP
       @startup_query_interval = startup_query_interval
       @startup_query_count = startup_query_count
       @unsolicited_report_interval = Float(unsolicited_report_interval)
+      @v2_unsolicited_report_interval = Float(v2_unsolicited_report_interval)
     end
 
     # A copy with some values changed.
@@ -119,12 +124,13 @@ module IGMP
       @last_member_query_interval * last_member_query_count_value
     end
 
-    # 8.12, a host's: RV x QI plus 10 times the Max Response Time of the
-    # last Query heard, in seconds, as the text reads. RV and QI are the
-    # host's own, the defaults the RFC recommends, since a host does not
-    # know the router's.
-    def older_version_querier_present_interval(max_resp)
-      (@robustness * @query_interval) + (10 * max_resp)
+    # 8.12, a host's, as Linux 7.0 computes it: (RV x QI) + QRI, the
+    # host's own values, whatever the Max Response Time of the Query
+    # heard. 260 s with the defaults. 9776's text, "10 times the Max
+    # Response Time in the last received Query Message", gives 350 s
+    # in seconds; Linux's is kept for a lab of Linux hosts and ours.
+    def older_version_querier_present_interval
+      (@robustness * @query_interval) + @query_response_interval
     end
 
     # 8.13: (RV x QI) + QRI.

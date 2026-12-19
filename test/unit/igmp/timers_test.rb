@@ -61,11 +61,12 @@ class IgmpTimers_Test < Test::Unit::TestCase
     assert_equal 2.5, T.new(last_member_query_interval: 0.5, last_member_query_count: 5).last_member_query_time
   end
 
-  # 8.12, as written: RV x QI plus 10 times the last Query's Max
-  # Response Time.
+  # 8.12, as Linux 7.0 computes it: RV x QI + QRI, the host's own, not
+  # the last Query's Max Response Time.
   def test_older_version_querier_present_interval
-    assert_equal 350.0, T.new.older_version_querier_present_interval(10.0)
-    assert_equal 260.0, T.new.older_version_querier_present_interval(1.0)
+    assert_equal 260.0, T.new.older_version_querier_present_interval
+    assert_equal 255.0, T.new(query_response_interval: 5.0).older_version_querier_present_interval
+    assert_equal 190.0, T.new(robustness: 3, query_interval: 60).older_version_querier_present_interval
   end
 
   # 8.13: 2 x 125 + 10.

@@ -59,11 +59,14 @@ module IGMP
 
     NONE = Record.new(:include, [].freeze)
 
-    # The largest IGMP message packed: an Ethernet MTU less an IP header
-    # with the Router Alert option.
+    # The largest IGMP message packed, unless the interface says: an
+    # Ethernet MTU less an IP header with the Router Alert option.
     MAX_OCTETS = 1500 - 24
 
-    attr_reader :address, :timers, :compatibility, :v1_querier_until, :v2_querier_until
+    # The smallest that holds a Report with one record of one source.
+    MIN_OCTETS = 8 + 8 + 4
+
+    attr_reader :address, :timers, :compatibility, :v1_querier_until, :v2_querier_until, :max_octets
 
     # address        the host's address, the Reports' source
     # timers         the host's Timers: its robustness, the Unsolicited
@@ -71,7 +74,14 @@ module IGMP
     # random         a Random
     # older_queriers false to stay in v3 whatever Queries are heard, for
     #                an SSM-only network (7.2.1's option)
-    def initialize(address:, timers: Timers.new, random: Random.new, older_queriers: true)
+    # max_octets     the largest Report, the interface's MTU less its IP
+    #                header (4.2.17)
+    def initialize(address:, timers: Timers.new, random: Random.new, older_queriers: true,
+                   max_octets: MAX_OCTETS)
+      raise ArgumentError, "max_octets #{max_octets} holds no record (#{MIN_OCTETS} at least)" \
+        unless max_octets.is_a?(Integer) && max_octets >= MIN_OCTETS
+
+      @max_octets = max_octets
       @address = address.to_s
       @timers = timers
       @random = random
@@ -237,7 +247,7 @@ module IGMP
       end
       @source_left.delete(group) if @source_left.key?(group) && @source_left[group].empty?
       @change_at[group] = now + (@random.rand * @timers.unsolicited_report_interval) if pending?(group)
-      records.empty? ? [] : [Send.new(V3Report.new(records: records), Message::ALL_V3_ROUTERS)]
+      pack(records)
     end
 
     def pending?(group)
@@ -276,9 +286,9 @@ module IGMP
       return [] unless @older_queriers
 
       if q.version == 1
-        @v1_querier_until = now + @timers.older_version_querier_present_interval(max_resp(q))
+        @v1_querier_until = now + @timers.older_version_querier_present_interval
       elsif q.version == 2 && q.kind == :general
-        @v2_querier_until = now + @timers.older_version_querier_present_interval(max_resp(q))
+        @v2_querier_until = now + @timers.older_version_querier_present_interval
       end
       mode_change
     end
@@ -311,13 +321,18 @@ module IGMP
       pack([{ type: :is_in, group: group, sources: sort(want.to_a) }])
     end
 
+    # Records in as many Reports of max_octets as they need (4.2.17). A
+    # record too big for one alone is split, each part in a Report of
+    # its own; an IS_EX or TO_EX is cut to the sources that fit, the
+    # first in address order, so the same ones go each time.
     def pack(records)
       out = []
       batch = []
       size = 8
-      records.each do |r|
+      fit = (@max_octets - 16) / 4
+      records.flat_map { fitted(_1, fit) }.each do |r|
         n = 8 + (4 * r[:sources].size)
-        if !batch.empty? && size + n > MAX_OCTETS
+        if !batch.empty? && size + n > @max_octets
           out << batch
           batch = []
           size = 8
@@ -329,9 +344,18 @@ module IGMP
       out.map { Send.new(V3Report.new(records: _1), Message::ALL_V3_ROUTERS) }
     end
 
+    def fitted(record, fit)
+      sources = record[:sources]
+      return [record] if sources.size <= fit
+      return [record.merge(sources: sort(sources).first(fit))] if %i[is_ex to_ex].include?(record[:type])
+
+      sort(sources).each_slice(fit).map { record.merge(sources: _1) }
+    end
+
     # RFC 2236 3, and RFC 1112 for v1: a group is joined or left, never
     # its sources. A join sends a Report at once, and Robustness - 1 more
-    # at random within the Unsolicited Report Interval; a leave sends a
+    # at random within RFC 2236's Unsolicited Report Interval, 10 s, not
+    # v3's 1 s, as Linux does; a leave sends a
     # v2 Leave when this host reported last, and nothing in v1 mode.
     def old_change(group, old, fresh, now)
       was = old != NONE
@@ -354,7 +378,7 @@ module IGMP
       left = @old_left[group].to_i
       if left.positive?
         @old_left[group] = left - 1
-        @old_at[group] = now + (@random.rand * @timers.unsolicited_report_interval)
+        @old_at[group] = now + (@random.rand * @timers.v2_unsolicited_report_interval)
       else
         @old_left.delete(group)
         @old_at.delete(group)

@@ -64,66 +64,94 @@ Query Interval has no part in it.
 
 ## Where the RFCs leave a choice
 
+The owner decided these on the review of #36 (2026-12-19).
+
 - **A Leave in v3 mode.** RFC 9776 7.3.2 translates a Leave in v2 mode
   to `TO_IN({})`, and says nothing of one in v3 mode. It is the same
-  here: a querier asks before it prunes, so a Leave costs one Query.
+  here, for a group with state: a quiet v2 host, its Reports suppressed
+  by another's, leaves at once, and the querier asks before it prunes,
+  so the others can answer. A Leave is ignored in the SSM range (RFC
+  4604 3.7) and in v1 mode (7.3.2).
 - **A router configured for v2.** It sends 8-octet Queries (7.3.1). Its
   groups read records as in v2 mode: `BLOCK` ignored, `TO_EX`'s sources
   ignored. It sends no Group-and-Source Specific Query, which has no
   8-octet form, and so does not lower the sources' timers either: they
-  run out at the GMI.
+  run out at the GMI. This is pim4r's own compatibility behaviour.
 - **Warnings.** 7.3.1 asks for its warnings to be rate-limited and gives
-  no rate. One a minute.
-- **Merging specific Queries** (6.6.3). A new "Send Q" sends every
-  pending source of the group at once, and that counts as one of their
-  LMQC transmissions. Each record that asks sends at once: a second
-  `TO_IN({})`, the host's retransmission, brings another Q(G) and
-  starts the count again. 6.6.3.2's note, that the S-set
-  Group-and-Source Query may be left out when a Q(G) goes at the same
-  time, is not taken.
+  no rate. One a minute per interface: a lasting mismatch is reported at
+  every default Query Interval, and a burst of Queries is not.
+- **Specific Queries that overlap** (6.6.3). Each "Send Q" goes at once
+  for its own sources, and each source, and the group's own Query, keep
+  their retransmissions LMQI apart from their own last: a new trigger
+  100 ms after another does not spend the first source's retry 900 ms
+  early. Retransmissions due at the same time go in one message, split
+  by the S flag. A record that asks again for the group, a host's
+  retransmitted `TO_IN({})`, sends another Q(G) and starts its count
+  again. 6.6.3.2's note, that the S-set Group-and-Source Query may be
+  left out when a Q(G) goes at the same time, is not taken.
 - **The querier.** Each lower router heard in a General Query has its
   own Other Querier Present timer. The querier is the lowest whose timer
-  runs, so a second lower router takes over when the first goes quiet.
-  When none is left, this router queries at once, with the Query
-  Interval it adopted: 4.1.7 makes it its own.
-- **Older Version Querier Present Interval** (8.12), a host's. RFC 9776
-  says "[Robustness Variable] times [Query Interval] plus (10 times the
-  Max Response Time in the last received Query Message)". As written,
-  with the defaults and a 10 s Max Response Time, that is 350 s. RFC
-  3376 had the Query Response Interval in its place: 260 s.
-  `Timers#older_version_querier_present_interval` follows 9776's text.
-  Linux 7.0 does not. Measured on ospflab on 2026-12-19: a host heard
-  one v2 General Query, then a v3 one every 10 s, each with a 10 s Max
-  Response Time. Its last v2 Report answered the Query at 250.1 s, and
-  its first v3 Report the one at 260.1 s. So it left v2 mode between
-  252.9 and 260.1 s, as 3376's 260 s would. Which to follow is an open
-  question for the owner.
+  runs, so the next lower router takes over when the first goes quiet,
+  and this one stays silent. When none is left, this router queries at
+  once, with the Query Interval it adopted: 4.1.7 makes it its own.
+- **Older Version Querier Present Interval** (8.12), a host's. This is
+  Linux's, (RV x QI) + QRI: 260 s with the defaults, whatever the Max
+  Response Time of the Query heard. RFC 9776's text, "[Robustness
+  Variable] times [Query Interval] plus (10 times the Max Response Time
+  in the last received Query Message)", gives 350 s in seconds; RFC 3376
+  8.12 had one Query Response Interval there. No verified erratum
+  changes 9776's. pim4r takes Linux's on purpose, so a lab of Linux
+  hosts and ours agree on their mode. Linux 7.0's `igmp_heard_query`
+  sets `mr_v2_seen` to `mr_qrv * mr_qi + mr_qri`, the host's own QRI,
+  and two runs on ospflab agree (2026-12-19), a host hearing one v2
+  General Query, then v3 ones:
+
+  | v2 Query's Max Response Time | v3 Queries | Last v2 Report | First v3 Report |
+  | --- | --- | --- | --- |
+  | 10 s | every 10 s | 252.9 s | 266.7 s, answering the Query at 260.1 s |
+  | 2 s | every 2 s, 0.5 s to answer | 258.4 s | 260.7 s |
+
+  The second rules out the Query's own Max Response Time (252 s) and
+  9776's text (270 s). On the same kernel `igmpv2_unsolicited_report_interval`
+  is 10000 ms and `igmpv3_unsolicited_report_interval` 1000 ms.
+  One difference stays: Linux's host adopts the QRV and QQI of the v3
+  Queries it hears for RV and QI; ours keeps its own.
 - **A host in v2 or v1 mode** sends its Report at once on a join, and
-  Robustness - 1 more at random within the Unsolicited Report Interval.
-  It sends a Leave only when it reported last (RFC 2236 3). In v3 mode
-  it is never suppressed by another host's Report, as an SSM-aware host
-  must not be (7.2.2).
-- **Packing.** A host's Current-State Records go in Reports of at most
-  1476 octets, an Ethernet MTU less an IP header with the Router Alert.
+  Robustness - 1 more at random within RFC 2236's Unsolicited Report
+  Interval, 10 s (8.10), Linux's `igmpv2_unsolicited_report_interval`;
+  in v3 mode within 9776's, 1 s (8.11). It sends a Leave only when it
+  reported last (RFC 2236 3). In v3 mode it is never suppressed by
+  another host's Report, as an SSM-aware host must not be (7.2.2).
+- **Report size** (4.2.17). A host's Reports are at most `max_octets`,
+  the interface's to give, 1476 unless it does: an Ethernet MTU less an
+  IP header with the Router Alert. Records go in as many Reports as they
+  need. A record too big for one alone is split, each part in a Report
+  of its own; an IS_EX or TO_EX is cut to the sources that fit, the
+  first in address order, so the same ones go each time, as 4.2.17
+  prefers.
 
 Not done: a host's error log for an older Query in the SSM range (7.2.1,
-a SHOULD); a router as a v1 querier (the owner's answer 2).
+a SHOULD), which comes with `pim4r-sim`'s hosts and their log in step 4;
+a router as a v1 querier (the owner's answer 2).
 
 ## Tests
 
 - `test/unit/igmp/group_test.rb`: each row of Tables 8, 9 and 10 is a
   test, with 6.5, Table 7's predicates and `igmp.md`'s mixed hosts,
-  6.6.3's Queries and their S flag, Tables 12 to 14, and RFC 4604.
+  6.6.3's Queries, their S flag and each one's own retransmission time,
+  Tables 12 to 14, and RFC 4604.
 - `test/unit/igmp/querier_test.rb`: the startup Queries, the election
   from General Queries only, two lower routers, QRV 3 and QQI 60
   adopted (GMI 200 s, Other Querier Present 185 s, LMQT 3 s), zero
-  values, and a lower v2 querier.
+  values, a lower v2 querier, and the handoff between two lower routers
+  while this one stays silent.
 - `test/unit/igmp/router_test.rb`: what each message does, and specific
   Queries heard after a Query set QRV 3 and QQI 60, with S clear and set.
 - `test/unit/igmp/host_test.rb`: Table 3's rows, 5.1's retransmission
-  and merging, 5.2's five rules, Table 5, 3.2's example, and the older
-  modes: a v2 General Query moves the host, a v2 Group Specific Query
-  does not.
+  and merging, 5.2's five rules, Table 5, 3.2's example, 4.2.17's split
+  and cut records, and the older modes: a v2 General Query moves the
+  host for 260 s whatever its Max Response Time, a v2 Group Specific
+  Query does not, and the 10 s window.
 - `test/unit/igmp/timers_test.rb`: section 8's formulas.
 - `test/functional/igmp_lan_test.rb`: two routers and two to five hosts
   on a LAN in memory, 40 seeds of random joins and leaves. Right after
