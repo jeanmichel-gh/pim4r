@@ -31,7 +31,8 @@ module IGMP
   # election by address, from General Queries only; the startup Queries
   # and the General Query timer; the Other Querier Present timer; the
   # robustness adopted from each Query's QRV (4.1.6), and the Query
-  # Interval from its QQI while another router is querier (4.1.7).
+  # Interval from its QQI while another router is querier (4.1.7), when
+  # the router is configured for v3.
   #
   # The router's version comes from its configuration only (7.3.1): 3,
   # or 2, whose Queries are 8 octets with a plain Max Response Time. An
@@ -152,8 +153,9 @@ module IGMP
     # A Query heard on the interface. Only a General Query from a lower
     # address moves the role (6.6.2), whatever its version and its S flag
     # (4.1.5). Then its QRV, and its QQI while this router is not the
-    # querier, are adopted; a zero brings back the configured robustness
-    # or the default Query Interval, never the last one adopted.
+    # querier, are adopted by a v3 router; a zero brings back the
+    # configured robustness or the default Query Interval, never the last
+    # one adopted. A v2 router keeps its own.
     def receive(query, src:, now:)
       raise ArgumentError, 'not started' unless started?
 
@@ -161,7 +163,7 @@ module IGMP
       out = warn(query, src, now)
       @others[src] = now + other_querier_present_interval(query) if query.kind == :general && lower?(src, @address)
       out.concat(elect(now))
-      out.concat(adopt(query.qrv, querier? ? nil : query.qqi)) if query.version == 3
+      out.concat(adopt(query.qrv, querier? ? nil : query.qqi)) if adopts?(query)
       out
     end
 
@@ -206,12 +208,17 @@ module IGMP
     # and QQI are taken: the querier's own robustness and interval.
     def other_querier_present_interval(query)
       t = @timers
-      if query.version == 3
+      if adopts?(query)
         t = t.with(robustness: query.qrv.zero? ? @configured.robustness : query.qrv,
                    query_interval: query.qqi.zero? ? Timers::QUERY_INTERVAL : query.qqi)
       end
       t.other_querier_present_interval
     end
+
+    # Whether a Query's QRV and QQI are taken: a v3 Query, heard by a v3
+    # router. A router configured for v2 keeps its own timers, as an RFC
+    # 2236 router does, which cannot read them (RFC 2236 2.5).
+    def adopts?(query) = query.version == 3 && @version == 3
 
     # qrv nil leaves the robustness; qqi nil leaves the Query Interval.
     def adopt(qrv, qqi)

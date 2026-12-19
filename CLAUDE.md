@@ -845,6 +845,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   `Validation` finding and its variants, 21 in all, each the whole IPv4
   packet, since IGMP's faults are also in the IP header. Each router
   entry, given to pim4rd's `Core` under each policy, is counted once
-  and leaves the state a table names (the review of #38). A router in
-  v2 mode adopts a v3 Query's QRV and QQI; RFC 9776 7.3.1 leaves it
-  open, and it is not decided.
+  and leaves the state a table names (the review of #38). It found a
+  router in v2 mode adopting a v3 Query's QRV and QQI, which RFC 9776
+  7.3.1 leaves open; decided in the next entry.
+- 2026-12-19: #39, a router configured for v2 keeps its own robustness
+  and Query Interval when it hears a v3 Query; it still elects by
+  address and warns (the owner, on the review of #38).

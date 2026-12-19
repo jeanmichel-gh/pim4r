@@ -177,6 +177,21 @@ class IgmpQuerier_Test < Test::Unit::TestCase
                  querier(version: 2).receive(general, src: '10.0.0.3', now: 1.0)
   end
 
+  # Configured v2, a lower v3 General Query (newer_querier) warns and
+  # takes the role, and its QRV 4 and QQI 90 are not adopted: a v2
+  # router's timers are its own (RFC 2236 2.5 leaves the octets after
+  # the Group Address outside v2; the owner, on the review of #38). The
+  # Other Querier Present Interval is 3 x 60 + 10 / 2 = 185 s, from them.
+  def test_v2_keeps_its_timers
+    q = querier(version: 2, timers: Timers.new(robustness: 3, query_interval: 60))
+    a = q.receive(general(qrv: 4, qqi: 90), src: '10.0.0.1', now: 10.0)
+    assert_equal [Querier::VersionWarning.new('10.0.0.1', 3, 2), Querier::QuerierChange.new('10.0.0.2', '10.0.0.1')], a
+    assert_equal [3, 60], [q.timers.robustness, q.timers.query_interval]
+    assert_equal 195.0, q.next_due
+    assert_empty q.receive(general(qrv: 0, qqi: 0), src: '10.0.0.1', now: 20.0).grep(Querier::TimersChange)
+    assert_equal [3, 60], [q.timers.robustness, q.timers.query_interval]
+  end
+
   def test_stop
     q = querier
     assert_equal [Querier::QuerierChange.new('10.0.0.2', nil)], q.stop(1.0)
