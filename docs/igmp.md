@@ -163,7 +163,10 @@ changes to `Tree`.
   checks the message under the interface's `policy`, with the
   interface's prefixes, which the server reads from the kernel, for
   `off_subnet_source` (RFC 9776 9.2); each finding is an event of kind
-  `finding`, with `protocol: igmp`, and counted. A message
+  `finding`, with `protocol: igmp`, and counted. The prefixes are read
+  once, at start: an address added later is seen after a restart.
+  `old_querier` and `newer_querier` are counted alone: the Querier warns
+  of them at most once a minute (7.3.1), as its `older_query` event. A message
   the policy drops goes no further; a v3 Report keeps only the records
   the policy keeps.
 - **Link-local groups.** A Report, Leave or record for 224.0.0.0/24 is
@@ -174,13 +177,15 @@ changes to `Tree`.
 - **`max_groups`.** A Report for a new group past the limit is left
   out, an event and a count.
 - **Into PIM.** A membership that changes replaces the group's local
-  membership in `Tree` on that interface: each source of the INCLUDE
-  set is `local_receiver_include(S,G,I)`; in EXCLUDE mode the group is
-  `local_receiver_include(*,G,I)` and each excluded source
-  `local_receiver_exclude(S,G,I)`. These are RFC 7761 4.1.5's three
-  predicates as `Group` answers them. The file's static joins for the
-  group stay. `Tree` applies PIM's own rules: only the DR, or the
-  Assert winner, forwards on a LAN.
+  membership in `Tree` on that interface, with the file's static joins
+  for the group: what either asks for. Each source of IGMP's INCLUDE
+  set, or of a static join, is `local_receiver_include(S,G,I)`. IGMP's
+  EXCLUDE mode, or a static join without a source, makes
+  `local_receiver_include(*,G,I)`. A source of IGMP's EXCLUDE set is
+  `local_receiver_exclude(S,G,I)` unless a static join asks for it, or
+  a static (\*,G) join asks for every source. These are RFC 7761
+  4.1.5's three predicates. `Tree` applies PIM's own rules: only the
+  DR, or the Assert winner, forwards on a LAN.
 - **The non-DR.** Every IGMP router keeps the membership, DR or not.
   "Normally only the DR cares about local membership", but an Assert
   winner takes over forwarding to local members (RFC 7761 4.1.5), and a
@@ -200,7 +205,7 @@ Measured on ospflab, Linux 7.0 and FRR 10.7.1, 2026-12-19:
 | pim4rd the lower address, FRR on the LAN | FRR names pim4rd querier and stops querying |
 | FRR the lower address | pim4rd names FRR querier and adopts its Query Interval, 30 s |
 | A v2 host leaves, pim4rd querier | FRR, not querier, drops the group 2.0 to 2.2 s after the Leave, from pim4rd's Group-Specific Queries |
-| A v3 host's BLOCK, pim4rd querier | FRR drops the source 3.0 to 3.1 s after it, from pim4rd's Group-and-Source-Specific Queries |
+| A v3 host's BLOCK, pim4rd querier | FRR drops the source 3.0 to 3.2 s after it, from pim4rd's Group-and-Source-Specific Queries |
 | A v2 host leaves, FRR querier | pim4rd drops the group 2.0 s after the Leave, from FRR's Queries |
 | A v3 host's BLOCK, FRR querier | pim4rd drops the source 2.0 s after it |
 | FRR querier, pim4rd the DR | the receiver gets 40 of 40 packets through pim4rd, none twice; after it leaves, none |
@@ -242,9 +247,14 @@ Interval). The tests start pim4rd once FRR's IGMP runs.
 - `test/unit/daemon/core_igmp_test.rb`: IGMP in `Core` on a manual
   clock: the first General Query, a Report to a Join upstream, a BLOCK
   asked then pruned, EXCLUDE mode, its own packets, findings, the
-  Router Alert under each policy, a Report from off the subnet,
-  link-local groups, a static join that stays, `max_groups`,
+  Router Alert under each policy, a Report from off the subnet, the
+  version warnings once a minute, link-local groups, a static join
+  that stays, static and IGMP interests together, `max_groups`,
   `clear.igmp` and the views.
+- `test/unit/daemon/config_test.rb`: a time no Query can carry
+  refused, at each version.
+- `test/unit/daemon/server_test.rb`: what the kernel's reader reads
+  before the Runner exists, kept and given to it in order.
 - `test/interop/igmp_host_test.rb`, root: pim4rd and a Linux host in
   namespaces. A v3 host's INCLUDE and EXCLUDE, and a BLOCK asked then
   gone; the host answers pim4rd's General Query; v2 and v1 hosts; and

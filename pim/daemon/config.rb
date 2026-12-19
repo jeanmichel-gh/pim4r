@@ -28,6 +28,8 @@ require 'pim/bsr'
 require 'pim/validation'
 require 'pim/kernel_mrib'
 require 'pim/producers'
+require 'igmp/codec'
+require 'igmp/query'
 require 'igmp/timers'
 require 'igmp/validation'
 
@@ -243,6 +245,7 @@ module PIM
           raise Error, "#{what}: #{e.message}"
         end
         version = number(m, 'version', 3, 2, 3, what)
+        carried(timers, version, what)
         policy = (m['policy'] || 'rfc').to_s
         unless IGMP::Validation::POLICIES.map(&:to_s).include?(policy)
           raise Error, "#{what}: policy is #{IGMP::Validation::POLICIES.join(' or ')}, not #{policy.inspect}"
@@ -250,6 +253,26 @@ module PIM
 
         { version: version, older_hosts: m.key?('older_hosts') ? flag(m, 'older_hosts', what) : true,
           policy: policy.to_sym, max_groups: number(m, 'max_groups', 0, 0, 1_000_000, what), timers: timers }
+      end
+
+      # Each time the router puts in its Queries, as the version sends it:
+      # the Max Resp Code of its General and its Specific Queries, and in
+      # v3 the QQIC. The codec refuses a time no code gives; the file is
+      # refused here, before the interface starts, and the codec stays
+      # free to build any Query a test asks of it.
+      def carried(timers, version, what)
+        qi = timers.fetch(:query_interval, IGMP::Timers::QUERY_INTERVAL)
+        if version == 3 && !IGMP::Codec.time_code(qi)
+          raise Error, "#{what}: query_interval #{qi} s: no QQIC gives it (RFC 9776 4.1.7)"
+        end
+
+        { query_response_interval: IGMP::Timers::QUERY_RESPONSE_INTERVAL,
+          last_member_query_interval: IGMP::Timers::LAST_MEMBER_QUERY_INTERVAL }.each do |key, default|
+          seconds = timers.fetch(key, default)
+          IGMP::Query.new(version: version, max_resp: seconds)
+        rescue ArgumentError => e
+          raise Error, "#{what}: #{key} #{seconds} s: #{e.message}"
+        end
       end
 
       # Seconds a Max Resp Code holds, to the tenth.

@@ -105,8 +105,10 @@ module PIM
           @err.puts "pim4rd: #{e.message}"
           return 1
         end
-        runner = nil
-        push = ->(item) { runner.push(item) }
+        # The kernel's reader starts before the Runner, which needs the
+        # Core, which needs the kernel: what it reads waits in handoff.
+        handoff = Handoff.new
+        push = handoff.method(:push)
         igmp = config.interfaces.select { |_, i| i.igmp }.transform_values(&:address)
         kernel = Kernel.new(interfaces: config.interfaces.keys, igmp: igmp, push: push, logger: logger)
         begin
@@ -121,6 +123,7 @@ module PIM
         io = Io.new(interfaces: config.interfaces.transform_values(&:address), push: push, logger: logger)
         both = Both.new(io, kernel)
         runner = Runner.new(core: core, io: both, logger: logger, drain: -> { kernel.drain })
+        handoff.to(runner)
         api.runner = runner
         routes = Netlink::Monitor.new
         io.start
@@ -174,6 +177,29 @@ module PIM
       end
 
       # Every event, as a log line, from a thread of its own.
+      # The pushes of the kernel's reader and the sockets: kept until the
+      # Runner is given, then given to it in order, then passed on.
+      class Handoff
+        def initialize
+          @lock = Mutex.new
+          @kept = []
+          @runner = nil
+        end
+
+        def push(item)
+          runner = @lock.synchronize { @runner || (@kept << item && nil) }
+          runner&.push(item)
+        end
+
+        def to(runner)
+          @lock.synchronize do
+            @kept.each { runner.push(_1) }
+            @kept = nil
+            @runner = runner
+          end
+        end
+      end
+
       # Each interface's IPv4 prefixes, as the kernel has them:
       # "10.3.0.0/24".
       def self.subnets(names, ifaddrs = Socket.getifaddrs)

@@ -179,4 +179,24 @@ class DaemonConfig_Test < Test::Unit::TestCase
     bad.call({ 'policy' => 'loose' }, /policy is rfc or strict or lenient/)
     bad.call('yes', /is not a mapping/)
   end
+
+  # A time no Query can carry is refused, at the version that sends it:
+  # v3's QQIC and Max Resp Code have steps past 12.7 s and 128 s (RFC
+  # 9776 4.1.1, 4.1.7); v2's Max Resp Time is tenths to 25.5 s and it
+  # sends no Query Interval (RFC 2236 2.2).
+  def test_igmp_times_a_query_can_carry
+    file = ->(igmp) { Config.new('interfaces' => { 'eth1' => { 'address' => '10.0.12.1', 'igmp' => igmp } }) }
+    bad = lambda do |igmp, message|
+      e = assert_raise(Config::Error) { file.call(igmp) }
+      assert_match message, e.message
+    end
+    bad.call({ 'query_interval' => 129 }, /interface eth1 igmp: query_interval 129 s: no QQIC gives it \(RFC 9776 4.1.7\)/)
+    bad.call({ 'last_member_query_interval' => 13.3 }, /interface eth1 igmp: last_member_query_interval 13.3 s: no v3 Max Resp Code/)
+    bad.call({ 'version' => 2, 'query_response_interval' => 25.6 }, /query_response_interval 25.6 s: no v2 Max Resp Code/)
+    assert_equal 128, file.call({ 'query_interval' => 128 }).interfaces['eth1'].igmp[:timers][:query_interval]
+    assert_equal 129, file.call({ 'version' => 2, 'query_interval' => 129 }).interfaces['eth1'].igmp[:timers][:query_interval]
+    assert_equal 25.6, file.call({ 'query_response_interval' => 25.6 }).interfaces['eth1'].igmp[:timers][:query_response_interval]
+    assert_equal 13.3, file.call({ 'version' => 2, 'last_member_query_interval' => 13.3 })
+                           .interfaces['eth1'].igmp[:timers][:last_member_query_interval]
+  end
 end

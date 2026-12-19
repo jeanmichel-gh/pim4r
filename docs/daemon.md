@@ -70,9 +70,14 @@ defaults; a mapping may give `version` (3 or 2), `older_hosts`
 `last_member_query_interval`, `last_member_query_count`,
 `startup_query_interval`, `startup_query_count`), the receive `policy`
 (`rfc`, `strict` or `lenient`) and `max_groups` (0 for no limit).
+A time the router's Queries cannot carry is refused at start: in v3
+the Query Interval needs a QQIC, so 129 s is refused and 128 s taken;
+the Query Response and Last Member Query Intervals need a Max Resp
+Code, in v2 tenths up to 25.5 s.
 
 `static_joins` are local members beside IGMP's. Each one is a group on
-an interface of pim4rd's, and an SSM group also names its source.
+an interface of pim4rd's, and an SSM group also names its source. On a
+group IGMP also has, the router forwards what either asks for.
 
 `addresses` are the router's other addresses, a loopback's for
 example. `show.rp`'s `i_am_rp` and the RP's checks read them.

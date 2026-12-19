@@ -43,6 +43,22 @@ class DaemonServer_Test < Test::Unit::TestCase
     end
   end
 
+  # What the kernel's reader pushes before the Runner exists is kept,
+  # and given to it in order once it does; then each item goes straight
+  # on. Before, the reader's push called a nil runner and its thread
+  # died, so pim4rd ran on without IGMP or upcalls.
+  def test_the_handoff_keeps_what_comes_before_the_runner
+    handoff = PIM::Daemon::Server::Handoff.new
+    handoff.push([:igmp, 'eth2', 'a'])
+    handoff.push([:upcall, :nocache])
+    got = []
+    runner = Object.new
+    runner.define_singleton_method(:push) { |item| got << item }
+    handoff.to(runner)
+    handoff.push([:igmp, 'eth2', 'b'])
+    assert_equal [[:igmp, 'eth2', 'a'], [:upcall, :nocache], [:igmp, 'eth2', 'b']], got
+  end
+
   # IGMP's prefixes, from the kernel's addresses with their netmasks:
   # each IPv4 one of the interface, none for an interface without.
   def test_igmp_subnets_from_the_kernel

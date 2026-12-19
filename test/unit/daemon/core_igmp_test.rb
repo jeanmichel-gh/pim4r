@@ -185,6 +185,26 @@ class DaemonCoreIgmp_Test < Test::Unit::TestCase
     assert_equal 2, @b.igmp_stats_view.first[:link_local]
   end
 
+  # An older Query on a v3 interface: each is counted as old_querier,
+  # and the operator is warned once a minute (RFC 9776 7.3.1), by the
+  # Querier's older_query event alone, not by a finding each time.
+  def test_version_warnings_are_rate_limited
+    @b.start
+    v2 = -> { igmp(IGMP::Query.new(version: 2, max_resp: 10.0), src: '10.0.98.5', dst: '224.0.0.1') }
+    3.times do
+      @b.receive_igmp('eth2', v2.call)
+      @clock.advance(10)
+    end
+    assert_equal 3, @b.igmp_stats_view.first[:findings]['old_querier']
+    assert_empty events(@b, :finding)
+    warned = events(@b, :igmp).select { _1.data[:event] == 'older_query' }
+    assert_equal [:warn], warned.map(&:level)
+    @clock.advance(40)
+    @b.receive_igmp('eth2', v2.call)
+    assert_equal 2, events(@b, :igmp).count { _1.data[:event] == 'older_query' }
+    assert_equal 4, @b.igmp_stats_view.first[:findings]['old_querier']
+  end
+
   # A Report without the Router Alert: accepted under rfc, dropped under
   # strict (RFC 9776 9.2, the owner's answer 3).
   def test_the_router_alert_under_each_policy
@@ -226,6 +246,24 @@ class DaemonCoreIgmp_Test < Test::Unit::TestCase
     b.clear_igmp('eth2')
     assert_false b.tree.local_receiver_include('10.0.99.51', G, 'eth2')
     assert_true b.tree.local_receiver_include(S, G, 'eth2')
+  end
+
+  # A static join and IGMP on the same group and interface: what either
+  # asks for is forwarded. IGMP's EXCLUDE {S} does not take S from a
+  # static (*,G) join, nor from a static (S,G) one.
+  def test_static_and_igmp_interests_combine
+    b = b_core(static_joins: [{ interface: 'eth2', group: '239.1.1.1' }])
+    b.start
+    b.receive_igmp('eth2', igmp(v3({ type: :to_ex, group: '239.1.1.1', sources: [S] })))
+    assert_true b.tree.local_receiver_include_star('239.1.1.1', 'eth2')
+    assert_false b.tree.local_receiver_exclude(S, '239.1.1.1', 'eth2')
+    b = b_core(static_joins: [{ interface: 'eth2', group: '239.1.1.1', source: S }])
+    b.start
+    b.receive_igmp('eth2', igmp(v3({ type: :to_ex, group: '239.1.1.1', sources: [S, '10.0.99.51'] })))
+    assert_true b.tree.local_receiver_include_star('239.1.1.1', 'eth2')
+    assert_false b.tree.local_receiver_exclude(S, '239.1.1.1', 'eth2')
+    assert_true b.tree.local_receiver_include(S, '239.1.1.1', 'eth2')
+    assert_true b.tree.local_receiver_exclude('10.0.99.51', '239.1.1.1', 'eth2')
   end
 
   # max_groups: a Report for a group past the limit is left out, an event.

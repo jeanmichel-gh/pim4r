@@ -658,22 +658,26 @@ module PIM
         refresh && !changes.empty? ? sends + handle(@tree.refresh(now)) : sends
       end
 
-      # Tree's local membership for the group on the interface: IGMP's
-      # (4.1.5's three predicates, as IGMP::Group answers them), with the
-      # file's static joins for it kept.
+      # Tree's local membership for the group on the interface: what the
+      # file's static joins and IGMP ask for together. Either asking for
+      # every source makes (*,G) included; a source either names is
+      # included; an excluded source is one IGMP's EXCLUDE names and no
+      # static join asks for, and none when a static (*,G) join asks for
+      # all (4.1.5's three predicates).
       def membership(change)
         i = change.interface
         g = change.group
+        m = change.to
+        static = @config.static_joins.select { _1[:interface] == i && _1[:group] == g }
+        static_star = static.any? { _1[:source].nil? }
+        static_sources = static.filter_map { _1[:source] }
+        star = static_star || m&.mode == :exclude
+        sources = (static_sources + Array(m&.include)).uniq
+        excluded = star && !static_star && m ? m.exclude - static_sources : []
         @tree.local_clear(i, g)
-        @config.static_joins.each do |j|
-          @tree.local_include(i, g, *j[:source]) if j[:interface] == i && j[:group] == g
-        end
-        m = change.to or return
-        m.include.each { @tree.local_include(i, g, _1) }
-        return unless m.mode == :exclude
-
-        @tree.local_include(i, g)
-        m.exclude.each { @tree.local_exclude(i, g, _1) }
+        @tree.local_include(i, g) if star
+        sources.each { @tree.local_include(i, g, _1) }
+        excluded.each { @tree.local_exclude(i, g, _1) }
       end
 
       # What Tree answered: its sends, and the rest as events. A Hello

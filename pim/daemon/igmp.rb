@@ -52,6 +52,10 @@ module PIM
       # and 224.0.0.22.
       LINK_LOCAL = IPAddr.new('224.0.0.0/24')
 
+      # Findings counted but not published: the Querier warns of them, at
+      # most once a minute (RFC 9776 7.3.1), as its older_query event.
+      RATE_LIMITED = %i[old_querier newer_querier].freeze
+
       # interfaces: the file's, by name. ssm: the SSM range. own: this
       # router's addresses, whose packets are its own. subnets: each
       # interface's prefixes, "10.3.0.0/24"; one without is not checked.
@@ -119,7 +123,7 @@ module PIM
                                                 subnets: @subnets[interface], ssm: @ssm, version: r.version)
         found.each do |f|
           stats[:findings][f.name] += 1
-          finding(interface, src, "#{kind(message)}: #{f}", f.name, level: :warn)
+          finding(interface, src, "#{kind(message)}: #{f}", f.name, level: :warn) unless RATE_LIMITED.include?(f.name)
         end
         if IGMP::Validation.drop?(found, policy) || message.is_a?(IGMP::Message::Unknown)
           stats[:dropped] += 1
