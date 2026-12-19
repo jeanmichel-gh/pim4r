@@ -844,5 +844,7 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   and 7 were. 4a, opened as #38: `IGMP::Fault`, one entry for each
   `Validation` finding and its variants, 21 in all, each the whole IPv4
   packet, since IGMP's faults are also in the IP header. Each router
-  entry, given to pim4rd's `Core`, is counted and kept or dropped as
-  its action says.
+  entry, given to pim4rd's `Core` under each policy, is counted once
+  and leaves the state a table names (the review of #38). A router in
+  v2 mode adopts a v3 Query's QRV and QQI; RFC 9776 7.3.1 leaves it
+  open, and it is not decided.

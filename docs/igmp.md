@@ -279,6 +279,11 @@ IGMP::Fault.context(:bad_checksum, peer: '10.1.0.9', receiver: '10.1.0.1')   # w
 Report, accepted under every policy, since RFC 1112's hosts send no
 Router Alert; and a Query at a host, which a host ignores (9.1).
 
+The catalog found one question the RFCs leave open, not yet decided: a
+router configured for v2 adopts the QRV and QQI of a v3 Query it hears,
+as it does in v3 mode (`newer_querier`). RFC 9776 7.3.1 does not say
+whether it should; an RFC 2236 router cannot read them.
+
 ## Tests
 
 - `test/unit/igmp/group_test.rb`: each row of Tables 8, 9 and 10 is a
@@ -328,5 +333,8 @@ Router Alert; and a Query at a host, which a host ignores (9.1).
   Each entry, as built and as read back from its packet, makes its one
   finding with its rule's action; every finding has an entry; each
   packet's IP header is checked; each router entry, given to pim4rd's
-  `Core`, is counted and kept or dropped as its action says; and this
-  document names every entry.
+  `Core` under each policy, is counted once and leaves the state the
+  test's table names: the groups, their modes and source timers, the
+  querier and the timers adopted; and this document names every entry.
+  `lenient` leaves the same state as `rfc`; `strict` differs only on
+  `no_router_alert` and `off_subnet_source`, which it drops.
