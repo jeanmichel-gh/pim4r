@@ -115,6 +115,20 @@ class IgmpMessage_Test < Test::Unit::TestCase
     assert_equal 0xdead, Message.new(m.encode).to_hash[:checksum]
   end
 
+  # RFC 1071 1: the receiver sums the message with its checksum field;
+  # all ones is right. Where the computed checksum is 0x0000, 0xffff
+  # gives that sum too: it is right, and kept as read.
+  def test_ffff_for_a_zero_checksum_is_right
+    assert_equal 0, Leave.new(group: '232.255.0.0').checksum
+    m = Message.new(octets('1700ffffe8ff0000'))
+    assert_true m.checksum_ok?
+    assert_equal 0xffff, m.checksum
+    assert_equal '1700ffffe8ff0000', m.to_shex
+    assert_true Message.new(octets('1700' + '0000' + 'e8ff0000')).checksum_ok?
+    assert_false Message.new(octets('1700fffee8ff0000')).checksum_ok?
+    assert_true Leave.new(group: '232.255.0.0', checksum: 0xffff).checksum_ok?
+  end
+
   def test_a_right_checksum_read_is_not_in_the_hash
     assert_false Message.new(octets(LEAVE)).to_hash.key?(:checksum)
   end

@@ -45,6 +45,21 @@ class IgmpValidation_Test < Test::Unit::TestCase
 
   def report(*records) = V3Report.new(records: records)
 
+  # A Report the policy drops whole gives no record to act on.
+  def test_a_dropped_report_gives_no_records
+    r = V3Report.new(records: [{ type: :to_ex, group: '239.1.1.1' }], checksum: 0x1234)
+    found = V.check(r)
+    %i[rfc strict lenient].each do |policy|
+      assert_true V.drop?(found, policy), policy.to_s
+      assert_empty V.records(r, found, policy), policy.to_s
+    end
+  end
+
+  # The checksum is judged on the octets received (RFC 1071 1).
+  def test_ffff_for_a_zero_checksum_is_not_bad
+    assert_empty names(Message.new(['1700ffffe8ff0000'].pack('H*')), dst: '224.0.0.2')
+  end
+
   def test_every_rule_has_a_test
     missing = V::RULES.keys.reject { self.class.method_defined?("test_#{_1}") }
     assert_empty missing

@@ -133,10 +133,10 @@ module IGMP
       findings.any? { _1.entry.nil? && DROP.include?(action(_1, policy)) }
     end
 
-    # The group records a receiver acts on under the policy: those no
-    # finding ignores.
+    # The group records a receiver acts on under the policy: none when
+    # the policy drops the Report, else those no finding ignores.
     def records(message, findings, policy = :rfc)
-      return [] unless message.is_a?(V3Report)
+      return [] if !message.is_a?(V3Report) || drop?(findings, policy)
 
       ignored = findings.select { action(_1, policy) == :ignore_record }.map(&:entry)
       message.records.each_with_index.reject { |_, i| ignored.include?("record #{i}") }.map(&:first)

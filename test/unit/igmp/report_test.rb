@@ -74,6 +74,27 @@ class IgmpReport_Test < Test::Unit::TestCase
     assert_equal 'igmp v2 report 239.2.2.2', r.to_s
   end
 
+  # A type code names the version: 0x12 is v1's Report, 0x16 v2's
+  # (RFC 9776 Table 2). A version that says otherwise is refused, not
+  # sent under the other code.
+  def test_a_type_code_gives_the_version
+    assert_equal V1[0, 2], Message.new(type: 0x12, group: '239.4.4.4').to_shex[0, 2]
+    assert_equal 1, Message.new(type: 0x12, group: '239.4.4.4').version
+    assert_equal 2, Report.new(type: 0x16, group: '239.2.2.2').version
+    assert_equal 1, Message.new(type: 0x12, version: 1, group: '239.4.4.4').version
+    assert_raise(ArgumentError) { Message.new(type: 0x12, version: 2, group: '239.4.4.4') }
+    assert_raise(ArgumentError) { Report.new(type: 0x16, version: 1, group: '239.2.2.2') }
+  end
+
+  # A class built with another message's type refuses it.
+  def test_another_type_is_refused
+    assert_raise(ArgumentError) { Report.new(type: 0x17, group: '239.2.2.2') }
+    assert_raise(ArgumentError) { Report.new(type: :leave, version: 2, group: '239.2.2.2') }
+    assert_raise(ArgumentError) { Leave.new(type: 0x16, group: '239.2.2.2') }
+    assert_raise(ArgumentError) { Leave.new(type: :report, group: '239.2.2.2') }
+    assert_equal LEAVE, Leave.new(type: 0x17, group: '239.2.2.2').to_shex
+  end
+
   def test_needs_version_and_group
     assert_raise(ArgumentError) { Report.new(group: '239.1.1.1') }
     assert_raise(ArgumentError) { Report.new(version: 3, group: '239.1.1.1') }

@@ -48,7 +48,8 @@ module IGMP
   # checksum given or read is written as it is; without one, encode
   # computes it. parse never judges it: it drops a read checksum that is
   # the computed one, so to_hash shows a checksum only where it is
-  # wrong. checksum_ok? says whether the one on the wire is right.
+  # another: a wrong one, or 0xffff where 0x0000 is computed, which is
+  # right. checksum_ok? says whether the one on the wire is right.
   #
   # The octets after a message's fields are its trailer: RFC 9776's
   # additional data (4.1.10, 4.2.12), or what follows the first 8
@@ -226,10 +227,12 @@ module IGMP
       Codec.checksum(header(0) << body_octets << @trailer)
     end
 
-    # True when the checksum on the wire is the computed one. A message
-    # built without a checksum has the one encode computes.
+    # True when the message, its checksum field included, sums to all
+    # ones, as a receiver checks it (RFC 1071 1). Where the computed
+    # checksum is 0x0000, 0xffff passes too. A message built without a
+    # checksum has the one encode computes.
     def checksum_ok?
-      @checksum.nil? || @checksum == computed_checksum
+      @checksum.nil? || Codec.checksum(header(@checksum) << body_octets << @trailer).zero?
     end
 
     def to_shex
@@ -286,9 +289,16 @@ module IGMP
       unknown = h.keys - BASE - self.class.fields - %i[trailer]
       raise ArgumentError, "unknown #{self.class.name} field #{unknown.join(', ')}" unless unknown.empty?
 
+      own_type!(h[:type]) if h.key?(:type)
       @checksum = h[:checksum] && Codec.int('checksum', h[:checksum], Codec::U16)
       assign_body(h)
       @trailer = Codec.binary(h.fetch(:trailer, ''))
+    end
+
+    # A hash's type, a code or a name, must be this class's.
+    def own_type!(type)
+      ok = type.is_a?(Integer) ? REGISTRY[type] == self.class : type == self.class.message_name
+      raise ArgumentError, "type #{type.inspect} is not an IGMP #{self.class.title}" unless ok
     end
 
     def address(name, value)
@@ -391,6 +401,9 @@ module IGMP
         @type = Codec.int('type', Message.code_for(h[:type], h[:version]), Codec::U8)
         super(h.except(:version))
       end
+
+      # Any type is an Unknown's.
+      def own_type!(_type); end
 
       def assign_body(h)
         @code = Codec.int('code', h.fetch(:code, 0), Codec::U8)

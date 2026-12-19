@@ -83,8 +83,10 @@ module IGMP
     end
 
     def assign_body(h)
-      @version = h.fetch(:version) { raise ArgumentError, 'a v1 or v2 Report needs version:' }
+      by_type = CODES.key(h[:type])
+      @version = h.fetch(:version) { by_type || raise(ArgumentError, 'a v1 or v2 Report needs version: or its type code') }
       raise ArgumentError, "version #{@version.inspect} is not 1 or 2" unless CODES.key?(@version)
+      raise ArgumentError, format('type 0x%<t>02x is a v%<b>d Report, not v%<v>d', t: h[:type], b: by_type, v: @version) if by_type && by_type != @version
 
       @reserved = Codec.int('reserved', h.fetch(:reserved, 0), Codec::U8)
       @group = address('group', h.fetch(:group) { raise ArgumentError, 'a Report needs group:' })
