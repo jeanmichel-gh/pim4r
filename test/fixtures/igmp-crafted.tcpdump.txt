@@ -1,0 +1,47 @@
+igmp query v1
+igmp query v1 [gaddr 239.1.1.1]
+igmp query v2
+igmp query v2 [max resp time 1] [gaddr 239.1.1.1]
+igmp query v2 [max resp time 255]
+igmp query v3
+igmp query v3 [max resp time 0.0s]
+igmp query v3 [max resp time 12.8s]
+igmp query v3 [max resp time 57.6s]
+igmp query v3 [max resp time 1m]
+igmp query v3 [max resp time 52m54s]
+igmp query v3 [max resp time 1.0s] [gaddr 232.1.1.1, 2 source(s)]
+igmp query v3
+igmp query v3 [gaddr 239.1.1.1 [invalid number of sources]]
+igmp query v3 [invalid len 14]
+igmp v1 report 239.4.4.4
+igmp v2 report 239.2.2.2
+igmp leave 239.2.2.2
+igmp v3 report [invalid len 8]
+igmp v3 report, 3 group record(s)
+igmp v3 report, 1 group record(s)
+igmp v3 report, 1 group record(s)
+igmp v3 report, 1 group record(s)
+igmp v3 report, 2 group record(s)
+igmp v3 report [invalid len 18]
+igmp leave 239.2.2.2
+igmp query v3 [gaddr 239.1.1.1]
+igmp query v3
+igmp query v3 [invalid len 14]
+igmp v3 report, 0 group record(s)
+igmp query v2 [gaddr 239.1.1.1] [len 10]
+igmp query v1 [len 9]
+igmp query v2 [max resp time 5] [|igmp]
+igmp query v1 [|igmp]
+ [|igmp]
+ [|igmp]
+igmp-21
+igmp query v2 [gaddr 239.1.1.1] [len 11]
+ [|igmp]
+igmp v3 report [invalid len 6]
+igmp dvmrp [type 0]
+igmp pimv1 Query [v0]
+ [invalid len 8]
+ [invalid len 8]
+igmp-48
+igmp-0
+igmp-255

@@ -1,7 +1,7 @@
 # Building objects
 
-pim4r builds every PIM message, Hello option and encoded address the
-same way, as bgp4r, bfd4r, ldp4r and rip4r do. This guide is run by
+pim4r builds every PIM message, Hello option and encoded address, and
+every IGMP message, the same way, as bgp4r, bfd4r, ldp4r and rip4r do. This guide is run by
 `test/unit/docs/building_objects_test.rb`: every example below runs, in
 order, and each `# =>` is checked.
 
@@ -201,6 +201,60 @@ w = PIM::Validation.finding(:register_checksum_whole, 'example')
 [PIM::Validation.action(w), PIM::Validation.action(w, :strict)]   # => [:accept, :discard]
 ```
 
+## IGMP
+
+IGMP's messages are built the same four ways, in the `IGMP` module
+(routescope `docs/design/igmp.md`). `IGMP::Message.new` gives the
+class: `IGMP::Query` for all three versions, `IGMP::Report` for the v1
+and v2 Reports, `IGMP::Leave`, and `IGMP::V3Report` with its
+`IGMP::GroupRecord`s. A hash's `:report` is a v3 Report unless its
+version is 1 or 2.
+
+```ruby
+q = IGMP::Message.new(type: :query, version: 3, max_resp: 1.0, group: '239.1.1.1', qqi: 10,
+                      sources: ['10.8.8.8'])
+q.to_shex   # => '110aead7ef010101020a00010a080808'
+q.kind      # => :group_and_source
+q.to_s      # => 'igmp query v3 [max resp time 1.0s] [gaddr 239.1.1.1, 1 source(s)]'
+join = IGMP::Message.new(type: :report, records: [{ type: :to_ex, group: '239.1.1.1' }])
+join.to_shex   # => '2200e9fb0000000104000000ef010101'
+IGMP::Message.new(join.encode) == join   # => true
+```
+
+RFC 9776 7.1 tells a Query's version by its length and Max Resp Code,
+so the codec refuses a v1 Query with a Max Resp Code, or a v2 Query
+with none: either would be read as the other. `max_resp` is in seconds:
+tenths in a v2 octet, RFC 9776 4.1.1's float form in v3. A value no
+code gives is refused, since another would be sent.
+
+```ruby
+(IGMP::Query.new(max_resp: 12.9) rescue $!).class   # => ArgumentError
+IGMP::Query.new(max_resp: 12.8).max_resp_code         # => 0x80
+```
+
+What cannot be read is kept: a Query of 9 to 11 octets, which 7.1 gives
+no version, is an `IGMP::Message::Unknown`, and a count that lies is
+sent and read as given.
+
+```ruby
+odd = IGMP::Message.new(['11640000ef01010100'].pack('H*'))
+odd.class   # => IGMP::Message::Unknown
+odd.to_s    # => 'igmp query v2 [gaddr 239.1.1.1] [len 9]'
+```
+
+`IGMP::Validation.check` holds the receive rules of RFC 9776, 2236 and
+4604, as `PIM::Validation` holds PIM's. A Report's records are judged
+one by one: an exclude in the SSM range is ignored and the others kept.
+
+```ruby
+mixed = IGMP::V3Report.new(records: [{ type: :to_ex, group: '232.1.1.1' },
+                                     { type: :allow, group: '232.1.1.1', sources: ['10.9.9.9'] }])
+found = IGMP::Validation.check(mixed, ssm: ['232.0.0.0/8'], router_alert: false)
+found.map(&:name)                                     # => [:no_router_alert, :ssm_exclude]
+IGMP::Validation.records(mixed, found).map(&:type)    # => [:allow]
+[IGMP::Validation.drop?(found), IGMP::Validation.drop?(found, :strict)]   # => [false, true]
+```
+
 ## The classes
 
 Every codec class, each with an entry in
@@ -226,3 +280,9 @@ Every codec class, each with an entry in
 - `PIM::Assert`
 - `PIM::CandidateRpAdv`
 - `PIM::Message::Unknown`
+- `IGMP::Query`
+- `IGMP::Report`
+- `IGMP::Leave`
+- `IGMP::V3Report`
+- `IGMP::GroupRecord`
+- `IGMP::Message::Unknown`

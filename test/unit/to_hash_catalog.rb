@@ -74,20 +74,40 @@ module ToHashCatalog
     [PIM::CandidateRpAdv, { type: :candidate_rp_adv, prefix_count: 0, priority: 0, holdtime: 0, rp: '10.0.0.1',
                             groups: ['239.0.0.0/8'] }],
     [PIM::Message::Unknown, { type: 6, body: "\x01".b }],
-    [PIM::Message::Unknown, { type: :assert, body: "\x01".b }]
+    [PIM::Message::Unknown, { type: :assert, body: "\x01".b }],
+    [IGMP::Query, { type: :query, version: 1 }],
+    [IGMP::Query, { type: :query, version: 2, max_resp: 1.0, group: '239.2.2.2' }],
+    [IGMP::Query, { type: :query, version: 3, max_resp: 5.0, s: true, qrv: 2, qqi: 10 }],
+    [IGMP::Query, { type: :query, version: 3, max_resp: 3174.4, group: '239.1.1.1', flags: 15, qrv: 7, qqi: 31_744,
+                    number_of_sources: 3, sources: ['10.8.8.8'], checksum: 0xdead, trailer: "\x01".b }],
+    [IGMP::Report, { type: :report, version: 1, group: '239.4.4.4' }],
+    [IGMP::Report, { type: :report, version: 2, reserved: 100, group: '239.2.2.2', trailer: "\x00".b }],
+    [IGMP::Leave, { type: :leave, group: '239.2.2.2' }],
+    [IGMP::Leave, { type: :leave, reserved: 1, checksum: 0, group: '239.2.2.2' }],
+    [IGMP::V3Report, { type: :report, version: 3, records: [{ type: :to_ex, group: '239.1.1.1' },
+                                                            { type: :is_in, group: '232.1.1.1', sources: ['10.9.9.9'] }] }],
+    [IGMP::V3Report, { type: :report, version: 3, reserved: 1, flags: 0xffff, number_of_records: 2, records: [],
+                       trailer: "\xab".b }],
+    [IGMP::GroupRecord, { type: :allow, group: '232.1.1.1', sources: ['10.9.9.9', '10.9.9.10'] }],
+    [IGMP::GroupRecord, { type: 7, group: '239.1.1.1', aux: "\x00\x00\x00\x01".b }],
+    [IGMP::GroupRecord, { type: :block, group: '239.1.1.1', extra: "\x00".b }],
+    [IGMP::Message::Unknown, { type: 0x30, code: 1, body: "\x01".b }],
+    [IGMP::Message::Unknown, { type: 0x11, code: 100, body: "\x00\x00\x00\x00\x00\x00".b }]
   ].freeze
 
   # The object a catalog hash builds.
   def self.build(klass, input)
     return PIM::Option.new(input) if klass <= PIM::Option
     return PIM::Message.new(input) if klass <= PIM::Message
+    return IGMP::Message.new(input) if klass <= IGMP::Message
 
     klass.new(input)
   end
 
   # The object put in a container, as ldp4r's catalog does: [the
   # container, the offset of the object's octets in it], or nil for a
-  # message, which nothing contains here.
+  # message, which nothing contains here. An IGMP group record is in a
+  # v3 Report, after its 8 octets.
   def self.contain(object)
     case object
     when PIM::Address::Unicast then [PIM::Option::AddressList.new(addresses: [object]), 4]
@@ -98,15 +118,16 @@ module ToHashCatalog
     when PIM::JoinPrune::GroupSet then [PIM::JoinPrune.new(upstream: '10.0.0.1', groups: [object]), 14]
     when PIM::Bootstrap::Rp then [PIM::Bootstrap::Range.new(group: '239.0.0.0/8', rps: [object]), 12]
     when PIM::Bootstrap::Range then [PIM::Bootstrap.new(bsr: '10.0.0.1', ranges: [object]), 14]
+    when IGMP::GroupRecord then [IGMP::V3Report.new(records: [object]), 8]
     end
   end
 
-  # Every class that encodes a part of a message.
+  # Every class that encodes a part of a message, PIM's and IGMP's.
   def self.codec_classes
-    parts = [PIM::JoinPrune::GroupSet, PIM::Bootstrap::Range, PIM::Bootstrap::Rp]
+    parts = [PIM::JoinPrune::GroupSet, PIM::Bootstrap::Range, PIM::Bootstrap::Rp, IGMP::GroupRecord]
     ObjectSpace.each_object(Class).select do |c|
       (c < PIM::Message) || (c < PIM::Option && c != PIM::Option::Scalar) || (c < PIM::Address::Base) ||
-        parts.include?(c)
+        (c < IGMP::Message) || parts.include?(c)
     end
   end
 end
