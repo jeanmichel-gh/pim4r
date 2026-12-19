@@ -152,6 +152,12 @@ jobs:
         run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/mixed_assert_test.rb
       - name: Mixed-vendor forwarding, RP failover through FRR's BSR, as root
         run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/rp_failover_test.rb
+      - name: IGMP with Linux hosts, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/igmp_host_test.rb
+      - name: IGMP's wire against FRR, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/igmp_wire_test.rb
+      - name: Mixed-vendor forwarding on IGMP, as root
+        run: sudo env "PATH=$PATH" PIM4R_FRR=native PIM4R_REQUIRE_FRR=1 bundle exec ruby -I. test/interop/igmp_forwarding_test.rb
       # What FRR this job ran (routescope protocol-conventions.md,
       # amendment 1's rule 5): native FRR's version, and any FRR image
       # with its digest. Images stay named by tag.

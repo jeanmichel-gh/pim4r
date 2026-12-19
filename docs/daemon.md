@@ -48,7 +48,8 @@ that key. Only `interfaces` is needed.
 ```yaml
 interfaces:
   eth1: { address: 10.0.12.1, dr_priority: 9 }
-  eth2: { address: 10.0.98.1 }
+  eth2: { address: 10.0.98.1, igmp: true }
+  eth3: { address: 10.0.97.1, igmp: { version: 2, query_interval: 60, policy: strict, max_groups: 100 } }
 addresses: [10.255.0.1]
 static_rps:
   - { group: 239.0.0.0/8, rp: 10.255.0.1 }
@@ -61,9 +62,17 @@ producers:
   89: { kind: ospfd, socket: /run/ospfv2/ospfd.sock }
 ```
 
-`static_joins` stand for local members until IGMP is built. Each one is
-a group on an interface of pim4rd's, and an SSM group also names its
-source.
+`igmp` runs IGMP's router side on the interface (`docs/igmp.md`, "In
+pim4rd"); it is off unless the file says so. `true` takes the
+defaults; a mapping may give `version` (3 or 2), `older_hosts`
+(whether v1 and v2 hosts are heard, true), section 8's timers
+(`robustness`, `query_interval`, `query_response_interval`,
+`last_member_query_interval`, `last_member_query_count`,
+`startup_query_interval`, `startup_query_count`), the receive `policy`
+(`rfc`, `strict` or `lenient`) and `max_groups` (0 for no limit).
+
+`static_joins` are local members beside IGMP's. Each one is a group on
+an interface of pim4rd's, and an SSM group also names its source.
 
 `addresses` are the router's other addresses, a loopback's for
 example. `show.rp`'s `i_am_rp` and the RP's checks read them.
@@ -155,6 +164,10 @@ Unix socket. bgp4rd, isisd and ldp4rd answer in the same form.
 | `show.mroutes` | each (\*,G), (S,G) and (S,G,rpt): upstream state and timers, downstream interfaces, Asserts, the Register state, the olist; `group=` for one group |
 | `show.mfc` | each kernel entry pim4rd set, `asked`, beside the kernel's own, `kernel`, with its counters; `same` when they agree; an entry of the kernel's alone has `asked` null, an unresolved one `iif` null; `group=` for one group |
 | `show.configuration` | the file as pim4rd read it, defaults included |
+| `show.igmp_interfaces` | each IGMP interface: its version, the querier and whether it is this router, when the other querier expires and the next General Query is due, the timers in use, the policy, `max_groups` and the number of groups; `interface=` for one |
+| `show.igmp_groups` | each group on each IGMP interface: its mode, group timer, compatibility mode, last reporter, whether it is SSM, its sources with their timers and whether each is forwarded, and the membership given to PIM; `interface=`, `group=` |
+| `show.igmp_stats` | by interface: the messages received and sent, by version and type, those dropped, the link-local records left out, and the findings, by name |
+| `clear.igmp` | `interface=` and maybe `group=`: that group's state dropped, or every group's, and a General Query from the querier; answers how many groups went |
 | `events.subscribe` | a stream of events: `kinds=`, `since=` |
 
 Times are seconds from now. Later steps add `config.*` and
@@ -165,7 +178,11 @@ The event kinds are `neighbor`, `dr`, `join_prune`, `mroute`,
 set or removed), `spt` (an (S,G) on the source tree), `rpf_missing`
 (an entry removed, no route), `bsr` (the BSR machine moved, a new BSR,
 or a Bootstrap or C-RP-Adv dropped), `rp` (an RP from the BSR added,
-changed, removed or expired) and `overflow`.
+changed, removed or expired), `igmp` (a group joined, changed or left
+on an interface, the querier changed, an older Query heard, a group's
+compatibility mode or the timers in use changed, a group left out by
+`max_groups`; its `data` has `interface` and `event`) and `overflow`.
+IGMP's findings are of kind `finding`, with `protocol: igmp`.
 Each event has bgp4rd's shape: `seq`, `time`, `level`, `kind`, `peer`,
 `message` and `data`. pim4rd logs each one too.
 

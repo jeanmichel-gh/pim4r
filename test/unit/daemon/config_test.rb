@@ -144,4 +144,39 @@ class DaemonConfig_Test < Test::Unit::TestCase
       assert_raise_message('the file is not a YAML mapping') { Config.load("#{d}/r.yml") }
     end
   end
+
+  # IGMP on an interface (docs/igmp.md): off unless given; true for the
+  # defaults; each value checked, with RFC 9776 section 8's rules.
+  def test_igmp
+    c = Config.new('interfaces' => { 'eth1' => { 'address' => '10.0.12.1' } })
+    assert_nil c.interfaces['eth1'].igmp
+    c = Config.new('interfaces' => { 'eth1' => { 'address' => '10.0.12.1', 'igmp' => true } })
+    assert_equal({ version: 3, older_hosts: true, policy: :rfc, max_groups: 0,
+                   timers: { robustness: 2, query_interval: 125, query_response_interval: 10.0,
+                             last_member_query_interval: 1.0 } }, c.interfaces['eth1'].igmp)
+    c = Config.new('interfaces' => { 'eth1' => { 'address' => '10.0.12.1', 'igmp' => {
+                     'version' => 2, 'older_hosts' => false, 'robustness' => 3, 'query_interval' => 60,
+                     'query_response_interval' => 5, 'last_member_query_interval' => 0.5,
+                     'last_member_query_count' => 4, 'startup_query_interval' => 15, 'startup_query_count' => 3,
+                     'policy' => 'strict', 'max_groups' => 100 } } })
+    i = c.interfaces['eth1'].igmp
+    assert_equal [2, false, :strict, 100], [i[:version], i[:older_hosts], i[:policy], i[:max_groups]]
+    assert_equal({ robustness: 3, query_interval: 60, query_response_interval: 5.0, last_member_query_interval: 0.5,
+                   last_member_query_count: 4, startup_query_interval: 15.0, startup_query_count: 3 }, i[:timers])
+    assert_equal i, c.to_hash[:interfaces]['eth1'][:igmp]
+  end
+
+  def test_igmp_is_checked
+    bad = lambda do |igmp, message|
+      e = assert_raise(Config::Error) { Config.new('interfaces' => { 'eth1' => { 'address' => '10.0.12.1', 'igmp' => igmp } }) }
+      assert_match message, e.message
+    end
+    bad.call({ 'version' => 1 }, /interface eth1 igmp: version 1 is not a whole number from 2 to 3/)
+    bad.call({ 'querier' => true }, /unknown interface eth1 igmp key querier/)
+    bad.call({ 'robustness' => 0 }, /robustness 0/)
+    bad.call({ 'query_interval' => 10, 'query_response_interval' => 10 }, /query_response_interval 10.0 is not below query_interval 10 \(8.3\)/)
+    bad.call({ 'query_response_interval' => 4000 }, /is not seconds from 0.1 to 3174.4/)
+    bad.call({ 'policy' => 'loose' }, /policy is rfc or strict or lenient/)
+    bad.call('yes', /is not a mapping/)
+  end
 end

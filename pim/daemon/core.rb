@@ -32,6 +32,7 @@ require 'pim/ssm'
 require 'pim/producers'
 require 'pim/daemon/config'
 require 'pim/daemon/events'
+require 'pim/daemon/igmp'
 require 'pim/daemon/deliver'
 
 module PIM
@@ -82,6 +83,14 @@ module PIM
     # interface's address, a Hello first where one is due; its C-RP-Adv
     # goes unicast from the C-RP's address. A change to the RP-Set runs
     # Tree again, so Joins and Registers move to the new RP.
+    #
+    # IGMP (docs/igmp.md, "In pim4rd"): Igmp runs an IGMP::Router on each
+    # interface whose file says igmp. A membership that changes there is
+    # given to Tree's local membership on that interface, DR or not:
+    # Tree's pim_include and pim_exclude apply PIM's rules, the DR and the
+    # Assert winner, as 4.1.5's macros do. The static joins of the file
+    # stay beside IGMP's. Its Queries go to Kernel, on the multicast
+    # routing socket.
     class Core
       ALL_PIM_ROUTERS = '224.0.0.13'
       COUNT_PERIOD = 10
@@ -118,14 +127,18 @@ module PIM
       # to the BSR, or with two candidate BSRs.
       QUIET = %i[not_rpf non_preferred].freeze
 
-      attr_reader :config, :tree, :neighbors, :events, :clock, :mrib, :producers, :bsr
+      attr_reader :config, :tree, :neighbors, :events, :clock, :mrib, :producers, :bsr, :igmp
 
       # mrib: anything with Mrib's lookup, KernelMrib by default; with
       # changed, it is told when the kernel's routes change. producers:
       # KernelMrib's metric, told too. kernel: what reads the kernel's
       # entries, Kernel's counts and entries; none in a test that reads
       # nothing.
-      def initialize(config:, clock:, mrib: nil, producers: nil, events: nil, random: Random.new, kernel: nil)
+      # subnets: each IGMP interface's prefixes, for IGMP::Validation's
+      # off_subnet_source (RFC 9776 9.2); the server reads them from the
+      # kernel, as the file gives addresses alone.
+      def initialize(config:, clock:, mrib: nil, producers: nil, events: nil, random: Random.new, kernel: nil,
+                     subnets: {})
         @config = config
         @clock = clock
         @kernel = kernel
@@ -155,6 +168,8 @@ module PIM
                        neighbor: ->(i, a) { @neighbors[i]&.neighbor?(a) || false },
                        rpf_neighbor: ->(a) { @tree.rpf_neighbor_of(a) }, addresses: own)
         @bsr_dropped = Hash.new(0)
+        @igmp = Igmp.new(interfaces: config.interfaces, ssm: config.ssm || IGMP::Validation::SSM, own: own,
+                         subnets: subnets, publish: ->(kind, text, **o) { publish(kind, text, **o) })
       end
 
       def now = @clock.now
@@ -164,7 +179,7 @@ module PIM
         t = now
         out = @neighbors.flat_map { |name, n| from_neighbors(name, n.start(t)) }
         @config.static_joins.each { |j| @tree.local_include(j[:interface], j[:group], *j[:source]) }
-        out + from_bsr(@bsr.start(t)) + handle(@tree.refresh(t))
+        out + from_bsr(@bsr.start(t)) + from_igmp(@igmp.start(t), refresh: false) + handle(@tree.refresh(t))
       end
 
       # The C-RP's advertisement with holdtime 0, and an elected BSR's
@@ -175,7 +190,8 @@ module PIM
       def stop
         t = now
         sends = from_bsr(@bsr.shutdown(t), refresh: false)
-        sends + @neighbors.flat_map { |name, n| from_neighbors(name, n.stop(t)) }
+        sends + @neighbors.flat_map { |name, n| from_neighbors(name, n.stop(t)) } +
+          from_igmp(@igmp.stop(t), refresh: false)
       end
 
       # A new DR Priority on interface: the DR elected again (4.3.2), and
@@ -228,6 +244,18 @@ module PIM
         end
       end
 
+      # An IPv4 packet of protocol 2, IGMP, its header included, received
+      # on interface (Kernel reads it on the multicast routing socket).
+      def receive_igmp(interface, packet)
+        from_igmp(@igmp.receive(interface, packet, now))
+      end
+
+      # clear.igmp: a group's state on interface dropped, or every
+      # group's, and a General Query from the querier.
+      def clear_igmp(interface, group: nil)
+        from_igmp(@igmp.clear(interface, now, group: group))
+      end
+
       # The kernel's routes changed: the MRIB and the producers forget
       # what they read, and the trees run again on the new routes.
       def routes_changed
@@ -264,7 +292,8 @@ module PIM
       end
 
       def next_due
-        [*@neighbors.values.map(&:next_due), @tree.next_due, @bsr.next_due, (@count_at unless @mfc.empty?)].compact.min
+        [*@neighbors.values.map(&:next_due), @tree.next_due, @bsr.next_due, @igmp.next_due,
+         (@count_at unless @mfc.empty?)].compact.min
       end
 
       def tick
@@ -273,6 +302,7 @@ module PIM
         @neighbors.each { |name, n| out.concat(from_neighbors(name, n.tick(t))) if n.next_due && n.next_due <= t }
         out.concat(handle(@tree.tick(t))) if @tree.next_due && @tree.next_due <= t
         out.concat(from_bsr(@bsr.tick(t))) if @bsr.next_due && @bsr.next_due <= t
+        out.concat(from_igmp(@igmp.tick(t))) if @igmp.next_due && @igmp.next_due <= t
         out.concat(count(t)) if @count_at && @count_at <= t && !@mfc.empty?
         out
       end
@@ -377,6 +407,12 @@ module PIM
       end
 
       def configuration = @config.to_hash
+
+      def igmp_interfaces_view = @igmp.interfaces_view(now)
+
+      def igmp_groups_view(interface: nil, group: nil) = @igmp.groups_view(now, interface: interface, group: group)
+
+      def igmp_stats_view = @igmp.stats_view
 
       private
 
@@ -611,6 +647,33 @@ module PIM
         n = @neighbors.fetch(interface)
         was_dr = news.any? { _1.is_a?(Neighbors::DrChange) && Tree.addr(_1.from) == n.address }
         from_bsr(@bsr.new_neighbor(interface, dr: n.i_am_dr? || was_dr))
+      end
+
+      # What Igmp answered: its Queries for Kernel, and each membership
+      # that changed given to Tree, then Tree run on it.
+      def from_igmp(actions, refresh: true)
+        changes = actions.grep(Igmp::Membership)
+        changes.each { |m| membership(m) }
+        sends = actions.grep(Igmp::Send)
+        refresh && !changes.empty? ? sends + handle(@tree.refresh(now)) : sends
+      end
+
+      # Tree's local membership for the group on the interface: IGMP's
+      # (4.1.5's three predicates, as IGMP::Group answers them), with the
+      # file's static joins for it kept.
+      def membership(change)
+        i = change.interface
+        g = change.group
+        @tree.local_clear(i, g)
+        @config.static_joins.each do |j|
+          @tree.local_include(i, g, *j[:source]) if j[:interface] == i && j[:group] == g
+        end
+        m = change.to or return
+        m.include.each { @tree.local_include(i, g, _1) }
+        return unless m.mode == :exclude
+
+        @tree.local_include(i, g)
+        m.exclude.each { @tree.local_exclude(i, g, _1) }
       end
 
       # What Tree answered: its sends, and the rest as events. A Hello

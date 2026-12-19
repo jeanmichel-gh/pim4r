@@ -56,6 +56,7 @@ module IGMP
       @ssm = Array(ssm).map { IPAddr.new(_1.to_s) }
       @older_hosts = older_hosts
       @groups = {}
+      @last_reporter = {}
     end
 
     def address = @querier.address
@@ -72,6 +73,11 @@ module IGMP
 
     def group(address)
       @groups[address.to_s]
+    end
+
+    # The source of the last Report heard for a group with state.
+    def last_reporter(group)
+      @last_reporter[group.to_s]
     end
 
     def start(now)
@@ -97,10 +103,22 @@ module IGMP
       out
     end
 
+    # A group's state dropped, or every group's, as if it had run out;
+    # the querier then sends a General Query at once, so the hosts
+    # report again.
+    def clear(now:, group: nil)
+      gone = group ? [@groups.delete(group.to_s)].compact : @groups.values.tap { @groups.clear }
+      out = gone.map { |g| Group::MembershipChange.new(g.group, g.membership, nil) }
+      @last_reporter.select! { |k, _| @groups.key?(k) }
+      out << Send.new(@querier.general_query, Message::ALL_SYSTEMS) if querier?
+      out
+    end
+
     # A message heard on the interface, from src.
     def receive(message, src:, now:)
       raise ArgumentError, 'not started' unless @querier.started?
 
+      reported(message, src)
       out = case message
             when Query then query(message, src, now)
             when Report
@@ -157,6 +175,16 @@ module IGMP
 
     def prune
       @groups.reject! { |_, g| g.empty? }
+      @last_reporter.select! { |k, _| @groups.key?(k) }
+    end
+
+    def reported(message, src)
+      groups = case message
+               when Report then [message.group]
+               when V3Report then message.records.select(&:known?).map(&:group)
+               else []
+               end
+      groups.each { @last_reporter[_1] = src.to_s }
     end
   end
 end

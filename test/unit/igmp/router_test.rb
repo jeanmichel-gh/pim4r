@@ -151,4 +151,32 @@ class IgmpRouter_Test < Test::Unit::TestCase
     r.receive(Report.new(version: 2, group: G), src: '10.0.0.9', now: 1.0)
     assert_equal [2], sends(r.receive(Leave.new(group: G), src: '10.0.0.9', now: 2.0)).map { _1.message.version }
   end
+
+  # The last host to report each group, from any Report (RFC 9776 6.x
+  # shows none; routescope's show.igmp_groups does).
+  def test_last_reporter
+    r = router
+    r.receive(v3({ type: :to_ex, group: G }), src: '10.0.0.9', now: 1.0)
+    assert_equal '10.0.0.9', r.last_reporter(G)
+    r.receive(Report.new(version: 2, group: G), src: '10.0.0.8', now: 2.0)
+    assert_equal '10.0.0.8', r.last_reporter(G)
+    assert_nil r.last_reporter('239.9.9.9')
+  end
+
+  # clear: a group's state dropped, or every group's, and a General
+  # Query at once from the querier, so the hosts report again.
+  def test_clear
+    r = router
+    r.receive(v3({ type: :to_ex, group: G }, { type: :to_ex, group: '239.2.2.2' }), src: '10.0.0.9', now: 1.0)
+    a = r.clear(now: 2.0, group: G)
+    assert_equal [Group::MembershipChange.new(G, Group::Membership.new(:exclude, [], []), nil)],
+                 a.grep(Group::MembershipChange)
+    assert_equal [[3, :general, '224.0.0.1']], sends(a).map { [_1.message.version, _1.message.kind, _1.dst] }
+    assert_equal ['239.2.2.2'], r.groups.keys
+    assert_nil r.last_reporter(G)
+    assert_equal 1, r.clear(now: 3.0).grep(Group::MembershipChange).size
+    assert_empty r.groups
+    r.receive(Query.new(version: 3), src: '10.0.0.1', now: 4.0)
+    assert_empty sends(r.clear(now: 5.0))
+  end
 end

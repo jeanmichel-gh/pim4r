@@ -43,6 +43,18 @@ class DaemonServer_Test < Test::Unit::TestCase
     end
   end
 
+  # IGMP's prefixes, from the kernel's addresses with their netmasks:
+  # each IPv4 one of the interface, none for an interface without.
+  def test_igmp_subnets_from_the_kernel
+    a = Struct.new(:name, :addr, :netmask)
+    ifaddrs = [a.new('eth2', Addrinfo.ip('10.0.98.1'), Addrinfo.ip('255.255.255.0')),
+               a.new('eth2', Addrinfo.ip('10.0.97.130'), Addrinfo.ip('255.255.255.128')),
+               a.new('eth2', Addrinfo.ip('fe80::1'), Addrinfo.ip('ffff:ffff:ffff:ffff::')),
+               a.new('eth3', nil, nil)]
+    assert_equal({ 'eth2' => ['10.0.98.0/24', '10.0.97.128/25'], 'eth3' => [] },
+                 PIM::Daemon::Server.subnets(%w[eth2 eth3], ifaddrs))
+  end
+
   def test_help_version_and_a_file_needed
     assert_equal 0, run_server(%w[-h])[0]
     assert_equal [0, "#{PIM::VERSION}\n"], run_server(%w[-v])[0, 2]
