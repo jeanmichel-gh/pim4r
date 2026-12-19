@@ -196,7 +196,13 @@ igmp/               IGMP (routescope docs/design/igmp.md), knowing nothing of
                     registry and Message::Unknown; query.rb, the Query of
                     all three versions; report.rb, the v1 and v2 Reports
                     and the Leave; v3_report.rb, the v3 Report and its
-                    GroupRecord; validation.rb, IGMP::Validation
+                    GroupRecord; validation.rb, IGMP::Validation; the
+                    state machines on a manual clock (docs/igmp.md):
+                    timers.rb, section 8; querier.rb, the election and
+                    General Queries; group.rb, a router's state for one
+                    group, Tables 7 to 10 and 12; router.rb, one
+                    interface's Querier and Groups; host.rb, a host's
+                    side, section 5 and 7.2; send.rb, IGMP::Send
 exe/                the programs: pim4rd, pim4r-cli, pim4r-sim, pim4r (capture),
                     pim4r-flow
 Dockerfile          the images routescope builds: pim4r (pim4rd, pim4r-cli,
@@ -582,7 +588,7 @@ joins.
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
 | `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
-| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35 |
+| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36 |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -808,3 +814,14 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   included. Validation adds four findings to `igmp.md`'s table, where
   the RFCs say what to do or nothing: `truncated`, `bad_length`,
   `additional_data` and `newer_querier`.
+- 2026-12-19: IGMP's step 2, opened as #36: `Querier`, `Group` and
+  `Host` on a manual clock, with every row of Tables 8, 9 and 10 a test,
+  Tables 11 to 14, and a fourth class, `Router`, one interface's
+  `Querier` and `Group`s, which pim4rd will run. A first functional
+  test puts two routers and their hosts on a LAN in memory. The choices
+  the RFCs leave are in `docs/igmp.md`. On the owner's review the same
+  day: each specific Query keeps its own retransmission time; a host's
+  Older Version Querier Present Interval is Linux's 260 s, not 9776
+  8.12's text, measured twice on ospflab; RFC 2236's 10 s window in the
+  older modes; and 4.2.17's split and cut records, in a budget the
+  interface gives.

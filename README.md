@@ -7,8 +7,9 @@ come the router `pim4rd`, which drives the kernel's multicast
 forwarding, its client `pim4r-cli`, the injector `pim4r-sim`,
 `pim4r-flow`, a multicast flow sent or counted per receiver, and
 `pim4r capture`, which dissects PIM for routescope's packet pane. IGMP
-has its codec and receive rules so far; its router side in `pim4rd`,
-its hosts in `pim4r-sim` and its capture come next.
+has its codec, its receive rules, and its router and host sides on a
+manual clock so far (`docs/igmp.md`); its router side in `pim4rd`, its
+hosts in `pim4r-sim` and its capture come next.
 
 The design is routescope's `docs/design/pim-sm.md`, approved
 2026-12-08, with `docs/design/igmp.md` for IGMP. It is built to

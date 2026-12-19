@@ -42,6 +42,7 @@ destination: the unicast path is not modelled.
 | `bsr_election_test.rb` | a BSR election across several hops, on `CoreNet` |
 | `property_test.rb` | the property on random topologies, on `Net` |
 | `programs_test.rb` | pim4rd's API on its socket, `pim4r-cli`, the event stream |
+| `igmp_lan_test.rb` | IGMP's routers and hosts on one LAN, with no harness: the property of `igmp.md` without losses (`docs/igmp.md`) |
 
 ### The BSR election
 

@@ -22,15 +22,17 @@
 
 require 'test/unit'
 
-# Protocol code never reads the system clock and never sleeps (CLAUDE.md,
-# "Time and execution"). Only pim/runtime/clock.rb may, once it exists.
+# Protocol code, PIM's and IGMP's, never reads the system clock and
+# never sleeps (CLAUDE.md, "Time and execution"). Only
+# pim/runtime/clock.rb may.
 class TimeGuard_Test < Test::Unit::TestCase
   ROOT = File.expand_path('../..', __dir__)
   ALLOWED = ['pim/runtime/clock.rb'].freeze
 
   def test_no_clock_or_sleep_in_the_library
-    files = Dir.chdir(ROOT) { Dir['pim/**/*.rb'] } - ALLOWED
+    files = Dir.chdir(ROOT) { Dir['pim/**/*.rb'] + Dir['igmp/**/*.rb'] } - ALLOWED
     assert_operator files.size, :>=, 10
+    assert_operator files.grep(%r{\Aigmp/}).size, :>=, 10
     offenders = files.flat_map do |f|
       File.readlines(File.join(ROOT, f)).each_with_index.filter_map do |line, i|
         code = line.sub(/#.*/, '')
