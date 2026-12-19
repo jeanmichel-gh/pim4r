@@ -219,6 +219,66 @@ FRR started after pim4rd missed pim4rd's first General Query and was
 querier too, until the next, 31.25 s later (8.6's Startup Query
 Interval). The tests start pim4rd once FRR's IGMP runs.
 
+## The fault catalog
+
+`IGMP::Fault` (`igmp/fault.rb`) is IGMP's catalog of crafted messages,
+built as `PIM::Fault` is (`docs/fault.md`): one entry for each
+`Validation` finding, and the variants a finding has. It is the first
+part of step 4.
+
+Each entry is a packet from a peer to a receiver on one LAN, all of it
+right but the one thing it is named for, so it makes one finding.
+
+- **What the RFCs expect** is that finding's rule in
+  `Validation::RULES`, or the variant the entry names: its action and
+  its section. The catalog takes both from there.
+- **The whole packet.** IGMP's faults are also in the IP header: the
+  Router Alert, the source, the destination. So `Fault.packet` gives
+  the IPv4 packet, TTL 1, with the Router Alert unless the entry leaves
+  it out, for an injector that writes its own header.
+- **The receiver** is a v3 router on the peer's /24, with 232/8 as its
+  SSM range, unless an entry says otherwise. Two entries are for a
+  host: a router makes no finding of them.
+- **Where it goes**: a v3 Report to 224.0.0.22, a v1 or v2 Report to
+  its group, a General Query to 224.0.0.1 and a specific one to its
+  group (RFC 9776 4.1.12, 4.2.15; RFC 2236 9). An entry may name
+  another.
+
+```ruby
+IGMP::Fault.build(:bad_checksum, peer: '10.1.0.9', receiver: '10.1.0.1')     # a Message
+IGMP::Fault.packet(:bad_checksum, peer: '10.1.0.9', receiver: '10.1.0.1')    # the IPv4 packet
+IGMP::Fault.context(:bad_checksum, peer: '10.1.0.9', receiver: '10.1.0.1')   # what Validation is told
+```
+
+| Entry | The packet | Finding | Action | RFC |
+| --- | --- | --- | --- | --- |
+| `bad_checksum` | a v3 Report whose checksum is 0x1234 | `bad_checksum` | discard | 9776 4.1.2, 4.2.2; RFC 2236 2.3 |
+| `unknown_type` | a message of type 0x30, which IGMP does not define | `unknown_type` | ignore | 9776 4 |
+| `bad_query_length` | a Query of 10 octets, which no version has | `bad_query_length` | ignore | 9776 7.1 |
+| `truncated` | a v3 Report of 6 octets, cut before its Number of Group Records | `truncated` | discard | 9776 4.1, 4.2; RFC 2236 2 |
+| `query_source_count` | a v3 Query whose Number of Sources is 5, with 1 there | `bad_length` | record | 9776 4.1.8, 4.2.4 |
+| `report_record_count` | a v3 Report whose Number of Group Records is 3, with 1 there | `bad_length` | record | 9776 4.1.8, 4.2.4 |
+| `additional_data` | a v2 Report with 4 octets after its fields | `additional_data` | ignore_data | 9776 4.1.10, 4.2.12; RFC 2236 2.5 |
+| `unknown_record_type` | a v3 Report with a record of type 9 | `unknown_record_type` | ignore_record | 9776 4.2.13 |
+| `aux_data` | a v3 Report whose record has 4 octets of auxiliary data | `aux_data` | ignore_data | 9776 4.2.7, 4.2.11 |
+| `no_router_alert` | a v3 Report without the Router Alert | `no_router_alert` | accept (strict: discard) | 9776 9.2, 9.3 |
+| `v1_report_without_router_alert` | a v1 Report without the Router Alert, as RFC 1112 hosts send | `no_router_alert` | accept | 9776 9.2 |
+| `off_subnet_source` | a v3 Report from 10.99.0.8, on none of the receiver's subnets | `off_subnet_source` | accept (strict: discard) | 9776 9.2, 9.3 |
+| `zero_source` | a v3 Report from 0.0.0.0 | `zero_source` | accept | 9776 4.2.14, 9.2, 9.3 |
+| `ssm_exclude` | a v3 Report's TO_EX for 232.1.1.1, in the SSM range | `ssm_exclude` | ignore_record | 4604 3.1 |
+| `ssm_old_version` | a v2 Report for 232.1.1.1, in the SSM range | `ssm_old_version` | ignore | 4604 3.5, 3.7 |
+| `old_querier` | a v2 General Query, to a router configured for v3 | `old_querier` | warn | 9776 7.3.1; RFC 4604 3.6 |
+| `newer_querier` | a v3 General Query, to a router configured for v2 | `newer_querier` | warn | 9776 7.3.1 |
+| `qrv_zero` | a v3 General Query with QRV 0 | `qrv_zero` | default | 9776 4.1.6 |
+| `qqi_zero` | a v3 General Query with QQIC 0 | `qqi_zero` | default | 9776 4.1.7, 8.2 |
+| `general_query_not_all_systems` | a v3 General Query to 224.0.0.2, at a host | `general_query_not_all_systems` | ignore, at a host | 9776 9.1 |
+| `query_without_router_alert` | a v3 General Query without the Router Alert, at a host | `no_router_alert` | ignore, at a host | 9776 9.1 |
+
+`bad_length` has two entries, one for each count that can be wrong.
+`no_router_alert` has three: a v3 Report, which `strict` drops; a v1
+Report, accepted under every policy, since RFC 1112's hosts send no
+Router Alert; and a Query at a host, which a host ignores (9.1).
+
 ## Tests
 
 - `test/unit/igmp/group_test.rb`: each row of Tables 8, 9 and 10 is a
@@ -264,3 +324,9 @@ Interval). The tests start pim4rd once FRR's IGMP runs.
 - `test/interop/igmp_forwarding_test.rb`, root and FRR: the
   mixed-vendor forwarding test, with each router querier in turn and
   the other the DR.
+- `test/unit/igmp/fault_test.rb`: the catalog against `Validation`.
+  Each entry, as built and as read back from its packet, makes its one
+  finding with its rule's action; every finding has an entry; each
+  packet's IP header is checked; each router entry, given to pim4rd's
+  `Core`, is counted and kept or dropped as its action says; and this
+  document names every entry.
