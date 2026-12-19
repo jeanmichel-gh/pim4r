@@ -138,6 +138,87 @@ Not done: a host's error log for an older Query in the SSM range (7.2.1,
 a SHOULD), which comes with `pim4r-sim`'s hosts and their log in step 4;
 a router as a v1 querier (the owner's answer 2).
 
+## In pim4rd
+
+Step 3. `pim/daemon/igmp.rb`, `PIM::Daemon::Igmp`, runs a `Router` on
+each interface whose file says `igmp` (`docs/daemon.md`). `Core` holds
+it, gives its Queries to `Kernel`, and gives each membership that
+changes to `Tree`.
+
+- **The socket.** The kernel gives a packet with the Router Alert,
+  which every IGMP message of a Linux host has, only to the multicast
+  routing socket (measured on Linux 7.0, 2026-12-19). So `Kernel` reads
+  IGMP there, beside the upcalls: protocol 2 is IGMP, protocol 0 an
+  upcall. `IP_PKTINFO` names the interface each packet came on. On each
+  IGMP interface the socket joins 224.0.0.22 and 224.0.0.2, without
+  which the v3 Reports and the Leaves do not come. A Query goes out from
+  the same socket, its interface and source in `IP_PKTINFO`, with TTL 1,
+  loopback off and the Router Alert (RFC 9776 4).
+- **Its own packets.** The router's kernel reports its own groups,
+  224.0.0.22 among them, and they come back on the socket. A packet
+  from one of the router's addresses is dropped before it is read, as a
+  looped PIM packet is.
+- **Receiving.** The IP header gives the source, the destination and
+  whether the Router Alert is among the options. `IGMP::Validation`
+  checks the message under the interface's `policy`, with the
+  interface's prefixes, which the server reads from the kernel, for
+  `off_subnet_source` (RFC 9776 9.2); each finding is an event of kind
+  `finding`, with `protocol: igmp`, and counted. The prefixes are read
+  once, at start: an address added later is seen after a restart.
+  `old_querier` and `newer_querier` are counted alone: the Querier warns
+  of them at most once a minute (7.3.1), as its `older_query` event. A message
+  the policy drops goes no further; a v3 Report keeps only the records
+  the policy keeps.
+- **Link-local groups.** A Report, Leave or record for 224.0.0.0/24 is
+  left out and counted as `link_local`. That block is "not forwarded
+  off link" (RFC 5771 4), and FRR's pimd leaves it out too. Linux
+  reports those groups: a router's kernel reports 224.0.0.13 and
+  224.0.0.22.
+- **`max_groups`.** A Report for a new group past the limit is left
+  out, an event and a count.
+- **Into PIM.** A membership that changes replaces the group's local
+  membership in `Tree` on that interface, with the file's static joins
+  for the group: what either asks for. Each source of IGMP's INCLUDE
+  set, or of a static join, is `local_receiver_include(S,G,I)`. IGMP's
+  EXCLUDE mode, or a static join without a source, makes
+  `local_receiver_include(*,G,I)`. A source of IGMP's EXCLUDE set is
+  `local_receiver_exclude(S,G,I)` unless a static join asks for it, or
+  a static (\*,G) join asks for every source. These are RFC 7761
+  4.1.5's three predicates. `Tree` applies PIM's own rules: only the
+  DR, or the Assert winner, forwards on a LAN.
+- **The non-DR.** Every IGMP router keeps the membership, DR or not.
+  "Normally only the DR cares about local membership", but an Assert
+  winner takes over forwarding to local members (RFC 7761 4.1.5), and a
+  new DR forwards at once.
+- **Time.** `Core`'s `next_due` and `tick` include every `Router`.
+
+`pim4r-cli` reads it with `show.igmp_interfaces`, `show.igmp_groups`
+and `show.igmp_stats`, and `clear.igmp` drops a group's state, or an
+interface's, and sends a General Query (`docs/daemon.md`).
+
+### With Linux hosts and FRR
+
+Measured on ospflab, Linux 7.0 and FRR 10.7.1, 2026-12-19:
+
+| Case | What happened |
+| --- | --- |
+| pim4rd the lower address, FRR on the LAN | FRR names pim4rd querier and stops querying |
+| FRR the lower address | pim4rd names FRR querier and adopts its Query Interval, 30 s |
+| A v2 host leaves, pim4rd querier | FRR, not querier, drops the group 2.0 to 2.2 s after the Leave, from pim4rd's Group-Specific Queries |
+| A v3 host's BLOCK, pim4rd querier | FRR drops the source 3.0 to 3.2 s after it, from pim4rd's Group-and-Source-Specific Queries |
+| A v2 host leaves, FRR querier | pim4rd drops the group 2.0 s after the Leave, from FRR's Queries |
+| A v3 host's BLOCK, FRR querier | pim4rd drops the source 2.0 s after it |
+| FRR querier, pim4rd the DR | the receiver gets 40 of 40 packets through pim4rd, none twice; after it leaves, none |
+| pim4rd querier, FRR the DR | 40 of 40 through FRR, none twice; after the leave, none |
+
+A non-querier ignores a Leave (RFC 2236 3), so the two "drops" rows
+show each side reading the other's specific Queries: without them the
+group would stay for the Group Membership Interval, 260 s.
+
+FRR started after pim4rd missed pim4rd's first General Query and was
+querier too, until the next, 31.25 s later (8.6's Startup Query
+Interval). The tests start pim4rd once FRR's IGMP runs.
+
 ## Tests
 
 - `test/unit/igmp/group_test.rb`: each row of Tables 8, 9 and 10 is a
@@ -163,3 +244,23 @@ a router as a v1 querier (the owner's answer 2).
   those. Extra forwarding may last up to a GMI: an IS_EX that answers a
   Query gives a source no host has named before the GMI (Table 8's last
   row, Appendix A).
+- `test/unit/daemon/core_igmp_test.rb`: IGMP in `Core` on a manual
+  clock: the first General Query, a Report to a Join upstream, a BLOCK
+  asked then pruned, EXCLUDE mode, its own packets, findings, the
+  Router Alert under each policy, a Report from off the subnet, the
+  version warnings once a minute, link-local groups, a static join
+  that stays, static and IGMP interests together, `max_groups`,
+  `clear.igmp` and the views.
+- `test/unit/daemon/config_test.rb`: a time no Query can carry
+  refused, at each version.
+- `test/unit/daemon/server_test.rb`: what the kernel's reader reads
+  before the Runner exists, kept and given to it in order.
+- `test/interop/igmp_host_test.rb`, root: pim4rd and a Linux host in
+  namespaces. A v3 host's INCLUDE and EXCLUDE, and a BLOCK asked then
+  gone; the host answers pim4rd's General Query; v2 and v1 hosts; and
+  a v2 querier moves the host to v2.
+- `test/interop/igmp_wire_test.rb`, root and FRR: the querier election
+  both ways, and each side reading the other's specific Queries.
+- `test/interop/igmp_forwarding_test.rb`, root and FRR: the
+  mixed-vendor forwarding test, with each router querier in turn and
+  the other the DR.

@@ -175,9 +175,12 @@ pim/daemon/         pim4rd and pim4r-cli (docs/daemon.md): config.rb, the
                     file; core.rb, Neighbors per interface, one Tree, the
                     MRIB, the events and the kernel's entries; io.rb,
                     the raw sockets; kernel.rb, the kernel's multicast
-                    forwarding, its VIFs, entries and upcalls;
-                    deliver.rb, a packet sent out of an interface as it
-                    is; runner.rb, the one thread; api.rb, the JSON-lines
+                    forwarding, its VIFs, entries and upcalls, and
+                    IGMP's packets on the same socket; igmp.rb, IGMP's
+                    Router per interface, its checks, counts and events
+                    (docs/igmp.md, "In pim4rd"); deliver.rb, a packet
+                    sent out of an interface as it is; runner.rb, the one
+                    thread; api.rb, the JSON-lines
                     API; events.rb; server.rb, the program; client.rb
                     and cli.rb, pim4r-cli
 pim/sim/            pim4r-sim (docs/sim.md): injector.rb, the neighbor and
@@ -588,7 +591,7 @@ joins.
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
 | `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
-| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36 |
+| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37 |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -825,3 +828,13 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   8.12's text, measured twice on ospflab; RFC 2236's 10 s window in the
   older modes; and 4.2.17's split and cut records, in a budget the
   interface gives.
+- 2026-12-19: IGMP's step 3, opened as #37: IGMP in `pim4rd`, opt in
+  per interface (`igmp:`), read and sent on the multicast routing
+  socket with `IP_PKTINFO`, checked under the interface's policy, its
+  membership given to `Tree` beside the static joins, with
+  `show.igmp_interfaces`, `show.igmp_groups`, `show.igmp_stats`,
+  `clear.igmp` and events of kind `igmp`. 224.0.0.0/24 is left out, as
+  FRR leaves it (RFC 5771 4). Against Linux hosts at v1 to v3 and FRR
+  10.7.1: the querier election both ways, each side reading the other's
+  specific Queries, and a receiver's (S,G) forwarded by whichever is DR
+  while the other queries (`docs/igmp.md`, "With Linux hosts and FRR").

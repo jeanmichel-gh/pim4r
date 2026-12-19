@@ -60,10 +60,11 @@ class DaemonApi_Test < Test::Unit::TestCase
   def test_api_info_for_routescopes_contract
     r = call('api.info')['result']
     assert_equal PIM::VERSION, r['version']
-    assert_equal %w[api.info events.subscribe events.unsubscribe show.bsr show.configuration show.interfaces show.mfc
+    assert_equal %w[api.info clear.igmp events.subscribe events.unsubscribe show.bsr show.configuration
+                    show.igmp_groups show.igmp_interfaces show.igmp_stats show.interfaces show.mfc
                     show.mroutes show.neighbors show.rp show.rpf], r['methods']
     assert_equal %w[neighbor dr join_prune mroute register assert mrib_unavailable finding mfc spt rpf_missing bsr rp
-                    overflow], r['event_kinds']
+                    igmp overflow], r['event_kinds']
   end
 
   def test_the_shows
