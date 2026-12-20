@@ -911,3 +911,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   train lost but never two in a row. Two early failures were my loss
   model's, keyed too coarsely, not IGMP's: a train is per group for a
   mode change or a Group Specific Query, per source otherwise.
+- 2026-12-20: 4e merged as 84a23ca. #44: `docs/igmp.md` gave the
+  Group Membership Interval as 260 s in "With Linux hosts and FRR".
+  With `pim4rd`'s defaults it is 270 s, (2 x 125) + (2 x 10), RFC 9776
+  8.4; 260 s is a host's Older Version Querier Present Interval and a
+  router's Older Host Present Interval. Found on the review of
+  routescope #648.
