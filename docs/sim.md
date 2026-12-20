@@ -167,7 +167,9 @@ hosts on its interface once its socket has sent it, as the LAN carries
 it (RFC 2236 3): the first to answer a Query suppresses the others'
 answers, and a host suppressed no longer reported last, so its leave
 sends no Leave. A Report the socket failed to send was heard by no one,
-and suppresses nothing. `igmp/join` joins its hosts one by one, in
+and suppresses nothing; nor does it stop the other packets due at the
+same time, whose hosts' timers are spent: each is still sent, and the
+first error is logged. `igmp/join` joins its hosts one by one, in
 their order, each one's Reports sent before the next joins. A v3
 Report is not given to them, since a host takes none (RFC 9776 7.2.2).
 A packet of `igmp/send` or `igmp/fault` is for the routers: the hosts
@@ -226,7 +228,8 @@ by kind. A host's change of mode is an event of kind `igmp`.
   fault's finding, `dr_grab` and a goodbye.
 - `test/unit/sim/igmp_test.rb`: the IGMP hosts, their Reports,
   retransmissions and answers to Queries, a v2 Report suppressing the
-  other hosts' and one not sent suppressing nothing, the packets sent as given, the catalog's entries, the
+  other hosts' and one not sent suppressing nothing nor stopping the
+  others due with it, the packets sent as given, the catalog's entries, the
   stop, a stop whose sends fail, and each refusal, with the socket
   faked and the clock manual.
 - `test/kernel/sim_test.rb`: the program against `exe/pim4rd` over real

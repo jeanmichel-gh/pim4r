@@ -860,7 +860,8 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   a raw IP socket would fill in a source of 0.0.0.0, and would hear
   a group only after the interface joined it. Its review: a v1 or v2
   Report of one host now reaches the other hosts once it is sent, so
-  they suppress theirs, and one not sent suppresses nothing; a stop finishes when a Leave cannot be sent; and every
+  they suppress theirs, and one not sent suppresses nothing and stops
+  none of the others due with it; a stop finishes when a Leave cannot be sent; and every
   action of the API is taken from the loopback only, whatever the
   bind. ldp4r-sim, bfd4r-sim, eigrp4r-sim and rip4r-sim, whose API this
   one copies, still take actions from any address they bind.

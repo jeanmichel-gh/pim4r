@@ -317,6 +317,23 @@ class SimIgmp_Test < Test::Unit::TestCase
     assert_equal 1, io.sent.size - n, "the other host's answer, kept"
   end
 
+  # Two answers due in one tick, the first not sent: the second is still
+  # sent, and the error still reaches the Runner, which logs it.
+  def test_a_send_failed_in_a_tick_sends_the_rest
+    hosts(2)
+    @sim.receive_igmp('e0', ip(IGMP::Query.new(version: 2, max_resp: 10.0), src: R, dst: '224.0.0.1'))
+    join('group' => G)
+    run_for(10.0)
+    n = io.sent.size
+    @sim.receive_igmp('e0', ip(IGMP::Query.new(version: 2, max_resp: 10.0), src: R, dst: '224.0.0.1'))
+    @clock.advance(10.0)
+    io.fail_once = Errno::ENETDOWN.new('sendto')
+    assert_raise(Errno::ENETDOWN) { runner(@sim.tick) }
+    assert_equal 1, io.sent.size - n, "the second host's answer"
+    run_for(10.0)
+    assert_equal 1, io.sent.size - n
+  end
+
   # IGMP goes to its interface's socket, PIM to the neighbor's.
   def test_each_to_its_socket
     @sim.act('neighbor', 'interface' => 'e0', 'address' => '10.1.0.9')

@@ -606,17 +606,36 @@ module PIM
         # IGMP's packets to their interface's IgmpIo, the rest to the
         # neighbor's Io. A host's v1 or v2 Report, once sent, is heard by
         # the other hosts, and what they send then goes out the same way.
+        # A packet that fails to go stops none of the others, since their
+        # hosts' timers are spent: each is tried, then the first error is
+        # raised, for the Runner's log or the action's answer.
         def act(actions)
           igmp, pim = Array(actions).partition { _1.is_a?(Igmp::Out) }
           heard = []
+          errors = []
           igmp.each do |o|
             io = @injector.igmp_io(o.interface) or next
-            io.act([o])
+            begin
+              io.act([o])
+            rescue StandardError => e
+              errors << e
+              next
+            end
             heard.concat(@injector.igmp_sent(o)) if o.heard
           end
-          @injector.io&.act(pim) unless pim.empty?
-          act(heard) unless heard.empty?
+          attempt(errors) { @injector.io&.act(pim) } unless pim.empty?
+          attempt(errors) { act(heard) } unless heard.empty?
+          raise errors.first unless errors.empty?
+
           nil
+        end
+
+        private
+
+        def attempt(errors)
+          yield
+        rescue StandardError => e
+          errors << e
         end
       end
     end
