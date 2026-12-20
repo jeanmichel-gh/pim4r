@@ -162,10 +162,13 @@ action on that interface. Measured on Linux 7.0 in two namespaces:
 What the hosts hear is checked as a host checks it (`Validation`, role
 `:host`); a Query to 224.0.0.2, for one, is dropped. A packet from one
 of its own hosts is not heard from the socket, which does not give back
-what it sent. Instead a v1 or v2 Report of one host goes at once to the
-other hosts on its interface, as the LAN carries it (RFC 2236 3): the
-first to answer a Query suppresses the others' answers, and a host
-suppressed no longer reported last, so its leave sends no Leave. A v3
+what it sent. Instead a v1 or v2 Report of one host goes to the other
+hosts on its interface once its socket has sent it, as the LAN carries
+it (RFC 2236 3): the first to answer a Query suppresses the others'
+answers, and a host suppressed no longer reported last, so its leave
+sends no Leave. A Report the socket failed to send was heard by no one,
+and suppresses nothing. `igmp/join` joins its hosts one by one, in
+their order, each one's Reports sent before the next joins. A v3
 Report is not given to them, since a host takes none (RFC 9776 7.2.2).
 A packet of `igmp/send` or `igmp/fault` is for the routers: the hosts
 here do not hear it.
@@ -223,7 +226,7 @@ by kind. A host's change of mode is an event of kind `igmp`.
   fault's finding, `dr_grab` and a goodbye.
 - `test/unit/sim/igmp_test.rb`: the IGMP hosts, their Reports,
   retransmissions and answers to Queries, a v2 Report suppressing the
-  other hosts', the packets sent as given, the catalog's entries, the
+  other hosts' and one not sent suppressing nothing, the packets sent as given, the catalog's entries, the
   stop, a stop whose sends fail, and each refusal, with the socket
   faked and the clock manual.
 - `test/kernel/sim_test.rb`: the program against `exe/pim4rd` over real

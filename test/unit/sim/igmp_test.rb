@@ -40,8 +40,9 @@ class SimIgmp_Test < Test::Unit::TestCase
   class FakeIgmpIo
     attr_reader :interface, :sent, :closed
 
-    # fail: an error each send raises, as an interface gone down.
-    attr_accessor :fail
+    # fail: an error each send raises, as an interface gone down;
+    # fail_once: an error the next send alone raises.
+    attr_accessor :fail, :fail_once
 
     def initialize(interface:, push:)
       @interface = interface
@@ -54,6 +55,7 @@ class SimIgmp_Test < Test::Unit::TestCase
 
     def act(outs)
       raise @fail if @fail && !outs.empty?
+      raise @fail_once.tap { @fail_once = nil } if @fail_once && !outs.empty?
 
       @sent.concat(outs.map(&:packet))
     end
@@ -295,6 +297,24 @@ class SimIgmp_Test < Test::Unit::TestCase
     assert_equal 0, io.sent.size - n, 'not the last to report: no Leave'
     join('group' => G, 'leave' => true, 'hosts' => [last])
     assert_equal [[last, '224.0.0.2', IGMP::Leave]], sent(n).map { [_1[0], _1[1], _1[4].class] }
+  end
+
+  # A Report the socket did not send was heard by no one: the other
+  # hosts keep their answers to the Query, and the querier hears one.
+  def test_a_report_not_sent_suppresses_nothing
+    hosts(2)
+    @sim.receive_igmp('e0', ip(IGMP::Query.new(version: 2, max_resp: 10.0), src: R, dst: '224.0.0.1'))
+    join('group' => G)
+    run_for(10.0)
+    n = io.sent.size
+    @sim.receive_igmp('e0', ip(IGMP::Query.new(version: 2, max_resp: 10.0), src: R, dst: '224.0.0.1'))
+    first = @sim.next_due
+    @clock.advance(first - @clock.now)
+    io.fail_once = Errno::ENETDOWN.new('sendto')
+    assert_raise(Errno::ENETDOWN) { runner(@sim.tick) }
+    assert_equal n, io.sent.size
+    run_for(10.0)
+    assert_equal 1, io.sent.size - n, "the other host's answer, kept"
   end
 
   # IGMP goes to its interface's socket, PIM to the neighbor's.

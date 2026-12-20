@@ -604,11 +604,18 @@ module PIM
         def initialize(injector) = @injector = injector
 
         # IGMP's packets to their interface's IgmpIo, the rest to the
-        # neighbor's Io.
+        # neighbor's Io. A host's v1 or v2 Report, once sent, is heard by
+        # the other hosts, and what they send then goes out the same way.
         def act(actions)
           igmp, pim = Array(actions).partition { _1.is_a?(Igmp::Out) }
-          igmp.group_by(&:interface).each { |i, outs| @injector.igmp_io(i)&.act(outs) }
+          heard = []
+          igmp.each do |o|
+            io = @injector.igmp_io(o.interface) or next
+            io.act([o])
+            heard.concat(@injector.igmp_sent(o)) if o.heard
+          end
           @injector.io&.act(pim) unless pim.empty?
+          act(heard) unless heard.empty?
           nil
         end
       end

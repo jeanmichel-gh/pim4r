@@ -36,8 +36,12 @@ module PIM
     # receive_igmp; what they send goes out as Out actions, which the
     # Injector's Sockets hand to the interface's IgmpIo.
     module Igmp
-      # An IPv4 packet, its header as it is, out of interface.
-      Out = Data.define(:interface, :packet)
+      # An IPv4 packet, its header as it is, out of interface. heard: a
+      # host's v1 or v2 Report, which the other hosts on interface hear
+      # once the socket has sent it (igmp_sent).
+      Out = Data.define(:interface, :packet, :heard) do
+        def initialize(interface:, packet:, heard: nil) = super
+      end
 
       # action => the body keys it takes.
       ACTIONS = {
@@ -125,6 +129,21 @@ module PIM
 
       def igmp_io(interface) = @igmp[:ios][interface]
 
+      # What the other hosts on its interface do on hearing an Out's v1 or
+      # v2 Report, once its socket has sent it: the LAN carries it to them
+      # (RFC 2236 3), while the socket does not give back what it sent,
+      # and receive_igmp leaves out a host's own packets. A Report not
+      # sent was heard by no one, so it suppresses nothing. A host takes
+      # no v3 Report (Host#receive), so a v3 Report is not given to them.
+      def igmp_sent(out)
+        h = out.heard && @igmp[:hosts][IPAddr.ntop(out.packet.byteslice(12, 4))]
+        return [] unless h
+
+        igmp_hosts_on(h[:interface]).flat_map do |o|
+          o.equal?(h) ? [] : igmp_out(o, o[:host].receive(out.heard, src: h[:host].address, now: now))
+        end
+      end
+
       private
 
       def igmp_reset
@@ -172,12 +191,17 @@ module PIM
                end
         list = leave ? [] : sources
         hosts = igmp_chosen(b)
-        out = hosts.flat_map { |h| igmp_out(h, h[:host].listen(group, mode, list, now: now)) }
-        @sockets.act(out)
+        # Host by host, in their order: each one's Reports sent, and heard
+        # by the others, before the next one joins, as on the LAN.
+        sent = hosts.sum do |h|
+          out = igmp_out(h, h[:host].listen(group, mode, list, now: now))
+          @sockets.act(out)
+          out.size
+        end
         record = leave ? 'left' : IGMP::Host::Record.new(mode, list).to_s
         @events.publish(:igmp, "#{hosts.size} host#{'s' if hosts.size > 1} #{group} #{record}",
                         data: { group: group, mode: leave ? 'leave' : mode.to_s, sources: list, hosts: hosts.size })
-        { group: group, record: record, hosts: hosts.size, sent: out.size }
+        { group: group, record: record, hosts: hosts.size, sent: sent }
       rescue ArgumentError => e
         raise Refused, e.message
       end
@@ -247,8 +271,8 @@ module PIM
           case a
           when IGMP::Send
             @igmp[:sent][igmp_kind(a.message)] += 1
-            [Out.new(h[:interface], IGMP::Fault.ip(a.message.encode, src: h[:host].address, dst: a.dst)),
-             *igmp_heard(h, a.message)]
+            [Out.new(h[:interface], IGMP::Fault.ip(a.message.encode, src: h[:host].address, dst: a.dst),
+                     a.message.is_a?(IGMP::Report) ? a.message : nil)]
           when IGMP::Host::CompatibilityChange
             @events.publish(:igmp, "host #{h[:host].address}: #{a}",
                             data: { host: h[:host].address, event: 'compatibility', from: a.from, to: a.to })
@@ -258,22 +282,9 @@ module PIM
         end
       end
 
-      # A v1 or v2 Report of one host, heard by the other hosts on its
-      # interface, as the LAN carries it to them (RFC 2236 3): the socket
-      # does not give back what it sent, and receive_igmp leaves out a
-      # host's own packets. A host takes no v3 Report (Host#receive), so
-      # a v3 Report is not given to them.
-      def igmp_heard(h, message)
-        return [] unless message.is_a?(IGMP::Report)
-
-        igmp_hosts_on(h[:interface]).flat_map do |o|
-          o.equal?(h) ? [] : igmp_out(o, o[:host].receive(message, src: h[:host].address, now: now))
-        end
-      end
-
       # One host's leave of group, sent now if its socket can.
       def igmp_depart(h, group)
-        igmp_io(h[:interface])&.act(igmp_out(h, h[:host].listen(group, :include, [], now: now)))
+        @sockets.act(igmp_out(h, h[:host].listen(group, :include, [], now: now)))
       rescue StandardError => e
         @events.publish(:igmp, "host #{h[:host].address}: its leave of #{group} not sent: #{e.message}",
                         data: { host: h[:host].address, event: 'leave_not_sent', group: group, error: e.message })
