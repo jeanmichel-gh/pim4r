@@ -352,7 +352,8 @@ come next.
   `no_router_alert` and `off_subnet_source`, which it drops.
 - `test/matrix/igmp_fault_matrix_test.rb`: each router entry sent whole
   by `pim4r-sim` to a fresh `pim4rd` in network namespaces, its cell
-  held to the RFC, and a control that valid messages change what a cell
+  held to the RFC and the groups and querier it leaves to the state the
+  RFCs lead to, and a control that valid messages change what a cell
   reads and are no finding, drop or warning (`docs/fault-matrix.md`,
   "IGMP"). Root.
 - `test/unit/docs/fault_matrix_test.rb`: the IGMP section has a row per

@@ -55,6 +55,47 @@ class IgmpFaultMatrix_Test < Test::Unit::TestCase
   S2 = '10.9.9.10'
   # What the entry does, read this long after it goes.
   SETTLE = 1.5
+  # pim4rd's querier line as it starts: itself, v3, its own robustness 3
+  # and Query Interval 60.
+  Q = "#{R} v3 rv 3 qi 60".freeze
+
+  # The state each router entry should leave pim4rd in, as the RFCs
+  # read: [its querier line, its groups], each group [address, mode,
+  # compatibility, group timer lowered?, [[source, timer lowered?]]].
+  # The same as test/unit/igmp/fault_test.rb's STATE, for this lab's
+  # pim4rd: above the sim, robustness 3, Query Interval 60.
+  EXPECT = {
+    bad_checksum: [Q, []],
+    unknown_type: [Q, []],
+    bad_query_length: [Q, []],
+    truncated: [Q, []],
+    # The source the Query names lowered to the Last Member Query Time,
+    # the other left (RFC 9776 6.6.1); its QRV, 2, taken (4.1.6); its
+    # QQI not, since pim4rd is querier (4.1.7).
+    query_source_count: ["#{R} v3 rv 2 qi 60", [[G, 'include', 3, false, [[S, true], [S2, false]]]]],
+    report_record_count: [Q, [[G, 'exclude', 3, false, []]]],
+    additional_data: [Q, [[G, 'exclude', 2, false, []]]],
+    # The record of type 9, for 239.1.1.1, left out; the TO_EX after it
+    # taken.
+    unknown_record_type: [Q, [['239.1.1.2', 'exclude', 3, false, []]]],
+    aux_data: [Q, [[G, 'exclude', 3, false, []]]],
+    no_router_alert: [Q, [[G, 'exclude', 3, false, []]]],
+    v1_report_without_router_alert: [Q, [[G, 'exclude', 1, false, []]]],
+    off_subnet_source: [Q, [[G, 'exclude', 3, false, []]]],
+    zero_source: [Q, [[G, 'exclude', 3, false, []]]],
+    # The SSM group's TO_EX ignored (RFC 4604 3.1), and its v2 Report.
+    ssm_exclude: [Q, []],
+    ssm_old_version: [Q, []],
+    # The sim elected; the version kept (9776 7.3.1).
+    old_querier: ["#{ME} v3 rv 3 qi 60", []],
+    # A v2 router keeps its own timers (docs/igmp.md).
+    newer_querier: ["#{ME} v2 rv 3 qi 60", []],
+    # QRV 0: the configured robustness, 3 (4.1.6); the QQI, 125, taken.
+    qrv_zero: ["#{ME} v3 rv 3 qi 125", []],
+    # QQIC 0: the default Query Interval, 125, not the configured 60
+    # (4.1.7); the QRV, 2, taken.
+    qqi_zero: ["#{ME} v3 rv 2 qi 125", []]
+  }.freeze
 
   class << self
     attr_accessor :rows, :versions
@@ -76,20 +117,38 @@ class IgmpFaultMatrix_Test < Test::Unit::TestCase
     omit(why)
   end
 
+  # Each step whatever the one before did: a sim already gone leaves
+  # pim4rd, its logs and the namespaces to stop. The sim's log is in
+  # pim4rd's directory, removed with it when the test passed.
   def teardown
-    if @sim
-      Process.kill('TERM', @sim)
-      Process.wait(@sim)
+    stop_sim
+  ensure
+    begin
+      @client&.close
+    rescue StandardError
+      nil
     end
-    @client&.close
-    stop_pim4rds
-    @net&.stop
+    begin
+      stop_pim4rds
+    ensure
+      @net&.stop
+    end
+  end
+
+  def stop_sim
+    return unless @sim
+
+    Process.kill('TERM', @sim)
+    Process.wait(@sim)
+  rescue Errno::ESRCH, Errno::ECHILD
+    nil
   end
 
   def test_pim4rd
     start_lab
     self.class.versions = "pim4r #{PIM::VERSION}, Ruby #{RUBY_VERSION}"
     rows = IGMP::Fault.catalog.reject { FaultMatrix::Igmp.host?(_1) }.map { _1.except(:build) }
+    assert_equal rows.map { _1[:name] }.sort, EXPECT.keys.sort, 'a state expected for each router entry'
     rows.each do |r|
       r[:pim4rd] = measure(r)
       puts "#{r[:name]}: #{r[:pim4rd]}"
@@ -123,7 +182,7 @@ class IgmpFaultMatrix_Test < Test::Unit::TestCase
     # QRV 3, pim4rd's own: a router takes the QRV of any Query (RFC 9776
     # 4.1.6), so another would change its querier line too.
     cell = observe do
-      send_message({ type: 'query', version: 3, max_resp: 1.0, qrv: 3, group: G, sources: [S] }, to: G)
+      send_message({ type: 'query', version: 3, max_resp: 5.0, qrv: 3, group: G, sources: [S] }, to: G)
     end
     assert_equal 'no finding; state changed', cell, 'a Group-and-Source-Specific Query lowers its source'
     assert_equal [[G, 'include', 3, false, [[S, true], [S2, false]]]], state[:groups], "from #{before}"
@@ -131,8 +190,11 @@ class IgmpFaultMatrix_Test < Test::Unit::TestCase
 
   private
 
+  # A Last Member Query Interval of 5 s: a lowered timer, 15 s, is still
+  # there when the cell is read on a busy runner.
   def base(version)
-    { interfaces: { veth0: { address: R, igmp: { version: version, robustness: 3, query_interval: 60 } } },
+    { interfaces: { veth0: { address: R, igmp: { version: version, robustness: 3, query_interval: 60,
+                                                 last_member_query_interval: 5 } } },
       addresses: [R] }
   end
 
@@ -147,7 +209,8 @@ class IgmpFaultMatrix_Test < Test::Unit::TestCase
   def start_lab
     @net = Netns.new('im')
     @net.link(:p, 'veth0', "#{R}/24", :s, 'veth0', "#{ME}/24")
-    @sim_log = File.join(Dir.mktmpdir('pim4r-igmp-matrix'), 'sim.log')
+    @pim4rd_dir ||= Dir.mktmpdir('pim4r-igmp-matrix')
+    @sim_log = File.join(@pim4rd_dir, 'sim.log')
     @sim = Process.spawn('ip', 'netns', 'exec', @net.name(:s), RbConfig.ruby, '-I', Netns::ROOT,
                          "#{Netns::ROOT}/exe/pim4r-sim", '--api', API, '--debug', %i[out err] => @sim_log)
     wait_for(30, 'pim4r-sim') { sim('/api/status') rescue nil }
@@ -172,11 +235,12 @@ class IgmpFaultMatrix_Test < Test::Unit::TestCase
       send_message({ type: 'report', version: 3, records: [{ type: 'allow', group: G, sources: [S, S2] }] })
       sleep SETTLE
     end
-    observe { sim('/api/igmp/fault', case: e[:name].to_s, interface: 'veth0', from: ME) }
+    observe(EXPECT.fetch(e[:name])) { sim('/api/igmp/fault', case: e[:name].to_s, interface: 'veth0', from: ME) }
   end
 
-  # What the block's message did to pim4rd, as a cell says it.
-  def observe
+  # What the block's message did to pim4rd, as a cell says it; with
+  # expect, [querier, groups], whether it left that state.
+  def observe(expect = nil)
     before = state
     counts = stats
     seq = @client.call('api.info')['event_seq']
@@ -187,8 +251,11 @@ class IgmpFaultMatrix_Test < Test::Unit::TestCase
     found = now['findings'].select { |name, n| n > counts['findings'].fetch(name, 0) }.keys
     diff = before.keys.reject { before[_1] == after[_1] }
     puts "  changed #{diff.join(', ')}: #{before.slice(*diff)} -> #{after.slice(*diff)}" unless diff.empty?
+    as_expected = expect.nil? || [after[:querier], after[:groups]] == expect
+    puts "  not the state expected: #{after}, not #{expect}" unless as_expected
     FaultMatrix::Igmp.outcome(findings: found, dropped: now['dropped'] > counts['dropped'], changed: !diff.empty?,
-                              querier: diff.include?(:querier) ? after[:querier] : nil, warned: warned?(seq))
+                              querier: diff.include?(:querier) ? after[:querier] : nil, warned: warned?(seq),
+                              as_expected: as_expected)
   end
 
   # pim4rd's IGMP state, without its timers but whether one was lowered

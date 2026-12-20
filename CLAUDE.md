@@ -875,3 +875,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   control found that a Group-and-Source-Specific Query from the sim
   sets pim4rd's robustness to its QRV while pim4rd stays querier: RFC
   9776 4.1.6 adopts the QRV of any Query, as `Querier` was built to.
+  Its review: each entry's groups and querier are also held to a
+  table of the state the RFCs lead to, so an ignored record installed
+  or a wrong default fails; a Last Member Query Interval of 5 s, so a
+  lowered timer is still there when read; and a teardown that cleans up
+  after a sim that exited. `test/matrix/fault_matrix_test.rb`, PIM's,
+  has the same teardown, not changed here.

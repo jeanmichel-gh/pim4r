@@ -210,18 +210,25 @@ module FaultMatrix
     # What pim4rd did, as measured: the findings it counted, and whether
     # it dropped the message; whether its groups or querier changed, and
     # the querier it then names; whether it warned of a version.
-    def outcome(findings:, dropped:, changed:, querier: nil, warned: false)
+    # as_expected: whether pim4rd's groups and querier are what the test
+    # expects of the entry, which the cell names when they are not.
+    def outcome(findings:, dropped:, changed:, querier: nil, warned: false, as_expected: true)
       parts = [findings.empty? ? 'no finding' : "#{findings.uniq.join(', ')}#{dropped ? ', dropped' : ''}"]
       parts << (changed ? 'state changed' : 'state unchanged')
       parts << "querier #{querier}" if querier
       parts << 'warned' if warned
+      parts << NOT_EXPECTED unless as_expected
       parts.join('; ')
     end
+
+    NOT_EXPECTED = 'not the state expected'
 
     # Does +out+ do what the RFC expects of entry +e+? nil when the RFC
     # says nothing, the entry is a host's, or the cell was not measured.
     def agrees?(e, out)
       return nil if out.nil? || out.start_with?('not run', 'not measured', "a host's") || !WORDS.key?(e[:action])
+
+      return false if out.include?(NOT_EXPECTED)
 
       found = out.match?(/\A([a-z_]+, )*#{e[:finding]}(, [a-z_]+)*(, dropped)?;/)
       dropped = out.include?(', dropped;')
@@ -264,9 +271,11 @@ module FaultMatrix
       lines << 'pim4r-sim (`docs/sim.md`) and pim4rd run in two network namespaces'
       lines << 'joined by a veth pair. pim4rd is 10.1.0.20, with IGMP on that'
       lines << 'interface at the version the entry names, v3 unless it says, a'
-      lines << 'robustness of 3 and a Query Interval of 60 s, so a field taken from'
-      lines << 'the default shows. The sim is 10.1.0.9, lower, so its General Query'
-      lines << 'elects it querier. For each entry pim4rd starts afresh. Then:'
+      lines << 'robustness of 3, a Query Interval of 60 s, so a field taken from the'
+      lines << 'default shows, and a Last Member Query Interval of 5 s, so a lowered'
+      lines << 'timer is still there when it is read. The sim is 10.1.0.9, lower, so'
+      lines << 'its General Query elects it querier. For each entry pim4rd starts'
+      lines << 'afresh. Then:'
       lines << ''
       lines << '- For `query_source_count`, the sim first sends a v3 Report, ALLOW'
       lines << '  {10.9.9.9, 10.9.9.10} for 239.1.1.1, so the Query has sources to'
@@ -285,6 +294,12 @@ module FaultMatrix
       lines << 'while it is not the querier (RFC 9776 4.1.6, 4.1.7).'
       lines << 'Then whether pim4rd warned of a Query of another version (its'
       lines << '`older_query` event, RFC 9776 7.3.1).'
+      lines << ''
+      lines << "The test also holds pim4rd's groups and querier after each entry to"
+      lines << 'the state the RFCs lead to, its table `EXPECT`: the record an entry'
+      lines << 'should ignore not installed, the default a 0 should bring, the'
+      lines << 'source a Query should lower. A cell that differs says "not the state'
+      lines << 'expected", and the test fails.'
       lines << ''
       lines << 'A second test holds the measure: a v3 Report makes a group, a v3'
       lines << 'General Query from the sim makes it querier with its QRV and QQI, a'

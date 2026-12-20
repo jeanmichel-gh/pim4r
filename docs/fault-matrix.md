@@ -92,9 +92,11 @@ sudo env "PATH=$PATH" PIM4R_MATRIX_DOC=1 bundle exec ruby -I. test/matrix/igmp_f
 pim4r-sim (`docs/sim.md`) and pim4rd run in two network namespaces
 joined by a veth pair. pim4rd is 10.1.0.20, with IGMP on that
 interface at the version the entry names, v3 unless it says, a
-robustness of 3 and a Query Interval of 60 s, so a field taken from
-the default shows. The sim is 10.1.0.9, lower, so its General Query
-elects it querier. For each entry pim4rd starts afresh. Then:
+robustness of 3, a Query Interval of 60 s, so a field taken from the
+default shows, and a Last Member Query Interval of 5 s, so a lowered
+timer is still there when it is read. The sim is 10.1.0.9, lower, so
+its General Query elects it querier. For each entry pim4rd starts
+afresh. Then:
 
 - For `query_source_count`, the sim first sends a v3 Report, ALLOW
   {10.9.9.9, 10.9.9.10} for 239.1.1.1, so the Query has sources to
@@ -113,6 +115,12 @@ names them: a router takes the QRV of any v3 Query, and the QQI
 while it is not the querier (RFC 9776 4.1.6, 4.1.7).
 Then whether pim4rd warned of a Query of another version (its
 `older_query` event, RFC 9776 7.3.1).
+
+The test also holds pim4rd's groups and querier after each entry to
+the state the RFCs lead to, its table `EXPECT`: the record an entry
+should ignore not installed, the default a 0 should bring, the
+source a Query should lower. A cell that differs says "not the state
+expected", and the test fails.
 
 A second test holds the measure: a v3 Report makes a group, a v3
 General Query from the sim makes it querier with its QRV and QQI, a
