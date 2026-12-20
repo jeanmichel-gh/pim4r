@@ -96,7 +96,8 @@ class IgmpReceivers_Test < Test::Unit::TestCase
     @net.receiver(:r1, 'D1', 'r1', SSM_G, S)
     @net.run(@net.now + 2)
     assert_roles
-    packets(5)
+    election = packets(5)
+    assert_empty election - @net.delivered[:t], 'every packet of the election reaches t'
     assert_equal %i[winner loser], %w[U1 U2].map { tree(_1).assert_state(S, SSM_G, 't') }
     t = @net.now
     sent = packets(200)
@@ -122,7 +123,9 @@ class IgmpReceivers_Test < Test::Unit::TestCase
     @net.receiver(:r1, 'D1', 'r1', SSM_G, S)
     @net.run(@net.now + 2)
     assert_roles
-    packets(5)
+    election = packets(5)
+    assert_empty election - @net.delivered[:t], 'every packet of the election reaches t'
+    assert_empty election - @net.delivered[:r1]
     assert_equal %i[loser winner], %w[U1 U2].map { tree(_1).assert_state(S, SSM_G, 't') }
     assert_equal PIM::Tree::Rpf.new('t', U2), tree('D1').rpf_prime(S, SSM_G)
     t = @net.now
@@ -179,24 +182,51 @@ class IgmpReceiversTwoWinners_Test < Test::Unit::TestCase
                           "#{RP}/32" => ['t', Y, 110, 30] })
     %w[X Y D1 D2].each { @net.igmp(_1, 't') }
     @net.run(40)
-    @seqs = {}
   end
 
   def tree(name) = @net.routers.fetch(name).tree
 
-  # One packet from each source each second, n seconds.
+  # One packet from each source each second, n seconds: the phase,
+  # each packet's number and its source.
   def packets(n)
+    phase = {}
     n.times do
       @net.run(@net.now.floor + 1)
-      [S1, S2, S3].each { |s| @seqs[@net.send_data(:s, s, G)] = s }
+      [S1, S2, S3].each { |s| phase[@net.send_data(:s, s, G)] = s }
     end
     @net.run(@net.now + 0.5)
+    phase
   end
 
-  # Which routers forwarded each source's packets onto t, from from on.
-  def onto_t(from)
-    @net.log.select { _1[0] >= from && _1[3].match?(/^forwards \d+ on .*\bt\b/) }
-        .group_by { @seqs[_1[3][/\d+/].to_i] }.transform_values { |l| l.map { _1[1] }.uniq.sort }
+  # Each packet of the phase: the routers that forwarded it onto t, a
+  # name for each copy, and how many copies reached a host there that
+  # wanted it.
+  def onto_t(phase)
+    copies = @net.log.filter_map { |_, r, _, text| [text[/\d+/].to_i, r] if text.match?(/^forwards \d+ on .*\bt\b/) }
+                 .group_by(&:first).transform_values { |l| l.map(&:last).sort }
+    delivered = @net.delivered[:t].tally
+    phase.to_h { |q, src| [q, [src, copies.fetch(q, []), delivered.fetch(q, 0)]] }
+  end
+
+  # The steady state: each packet of a source once onto t through the
+  # router expected, and once delivered; a source through nobody, never.
+  def assert_through(phase, expected)
+    onto_t(phase).each do |q, (src, routers, delivered)|
+      want = expected.fetch(src)
+      assert_equal [want ? [want] : [], want ? 1 : 0], [routers, delivered], "packet #{q} from #{src}"
+    end
+  end
+
+  # The election: each packet a host on t wants reaches t, copies
+  # allowed; a source nobody there wants, never onto t.
+  def assert_election(phase, wanted)
+    onto_t(phase).each do |q, (src, routers, delivered)|
+      if wanted.include?(src)
+        assert_operator delivered, :>=, 1, "packet #{q} from #{src}"
+      else
+        assert_equal [[], 0], [routers, delivered], "packet #{q} from #{src}"
+      end
+    end
   end
 
   # The two winners, and the routers' roles on t. Once the downstream
@@ -228,21 +258,20 @@ class IgmpReceiversTwoWinners_Test < Test::Unit::TestCase
     @net.run(@net.now + 5)
     m = @net.igmp_router('X', 't').group(G).membership
     assert_equal [:exclude, [S1], [S2]], [m.mode, m.include, m.exclude]
-    packets(20)
+    assert_election(packets(20), [S1, S3])
     assert_winners
 
     @net.leave(:r1, 'D1', 'r1', G)
     @net.leave(:r2, 'D2', 'r2', G)
     @net.run(@net.now + 10)
-    t = @net.now
-    packets(300)
-    assert_equal({ S1 => ['Y'], S3 => ['X'] }, onto_t(t))
+    assert_through(packets(300), S1 => 'Y', S2 => nil, S3 => 'X')
     assert_winners(y_star: :no_info)
   end
 
   # Two hosts, one in INCLUDE mode wanting S1, one in EXCLUDE mode
   # excluding it: the routers' EXCLUDE ({S1}, {}), and S1 reaches the
-  # first through the (S1,G) winner, Y (Table 9; 4.1.6).
+  # first through the (S1,G) winner, Y (Table 9; 4.1.6). The second
+  # wants S2 and S3, which come through the (*,G) winner, X.
   def test_include_and_exclude_hosts
     @net.receiver(:r1, 'D1', 'r1', G, except: [S2])
     @net.receiver(:r2, 'D2', 'r2', G, except: [S2])
@@ -253,18 +282,12 @@ class IgmpReceiversTwoWinners_Test < Test::Unit::TestCase
     @net.run(@net.now + 5)
     m = @net.igmp_router('Y', 't').group(G).membership
     assert_equal [:exclude, [S1], []], [m.mode, m.include, m.exclude]
-    packets(20)
+    assert_election(packets(20), [S1, S2, S3])
     assert_winners
 
     @net.leave(:r1, 'D1', 'r1', G)
     @net.leave(:r2, 'D2', 'r2', G)
     @net.run(@net.now + 10)
-    t = @net.now
-    packets(300)
-    got = onto_t(t)
-    assert_equal ['Y'], got[S1]
-    seqs = @seqs.select { |q, src| src == S1 && @net.log.any? { _1[0] >= t && _1[3].start_with?("forwards #{q} ") } }.keys
-    assert_equal 300, seqs.size
-    assert_empty seqs - @net.delivered[:t], 'every S1 packet delivered on t'
+    assert_through(packets(300), S1 => 'Y', S2 => 'X', S3 => 'X')
   end
 end

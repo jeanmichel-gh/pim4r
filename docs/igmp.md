@@ -367,6 +367,10 @@ and what was pending for it, sending nothing.
 - `test/functional/igmp_receivers_test.rb`: IGMP's routers and hosts on
   `Net`, each membership change given to the router's `PIM::Tree` as
   `pim4rd` gives it (`Core.local_membership`), with data forwarded.
+  Every packet sent during an assert election reaches the receiver LAN,
+  copies allowed; once it is settled, each packet is followed one by
+  one: once onto the LAN through the router expected, and once
+  delivered, or never for a source nobody there wants.
   - A receiver LAN where IGMP's querier, PIM's DR and the assert winner
     are three routers: the winner forwards to the hosts as a
     non-querier, by its AssertWinner and IGMP's state (RFC 7761 4.1.6),
@@ -380,7 +384,8 @@ and what was pending for it, sending nothing.
     host in EXCLUDE mode wanting S1, excluding S2, S3 unlisted: S1 comes
     through the (S1,G) winner, S3 through the (*,G) winner, S2 through
     neither. Two hosts, INCLUDE {S1} and EXCLUDE {S1}: S1 comes through
-    the (S1,G) winner, every packet. With IGMP's exclusions dropped,
+    the (S1,G) winner, S2 and S3, which the second wants, through the
+    (*,G) winner. With IGMP's exclusions dropped,
     S2 comes through the (*,G) winner and the test fails.
 - `test/unit/daemon/core_igmp_test.rb`: IGMP in `Core` on a manual
   clock: the first General Query, a Report to a Join upstream, a BLOCK
