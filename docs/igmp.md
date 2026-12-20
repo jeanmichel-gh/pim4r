@@ -77,6 +77,10 @@ The owner decided these on the review of #36 (2026-12-19).
   ignored. It sends no Group-and-Source Specific Query, which has no
   8-octet form, and so does not lower the sources' timers either: they
   run out at the GMI. This is pim4r's own compatibility behaviour.
+  It keeps its own robustness and Query Interval: a v3 Query it hears
+  still elects by address and warns, but its QRV and QQI are not
+  adopted, as an RFC 2236 router cannot read them (RFC 2236 2.5). The
+  owner decided this on the review of #38, which found it.
 - **Warnings.** 7.3.1 asks for its warnings to be rate-limited and gives
   no rate. One a minute per interface: a lasting mismatch is reported at
   every default Query Interval, and a burst of Queries is not.
@@ -278,11 +282,6 @@ IGMP::Fault.context(:bad_checksum, peer: '10.1.0.9', receiver: '10.1.0.1')   # w
 `no_router_alert` has three: a v3 Report, which `strict` drops; a v1
 Report, accepted under every policy, since RFC 1112's hosts send no
 Router Alert; and a Query at a host, which a host ignores (9.1).
-
-The catalog found one question the RFCs leave open, not yet decided: a
-router configured for v2 adopts the QRV and QQI of a v3 Query it hears,
-as it does in v3 mode (`newer_querier`). RFC 9776 7.3.1 does not say
-whether it should; an RFC 2236 router cannot read them.
 
 ## Tests
 

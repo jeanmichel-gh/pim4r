@@ -143,10 +143,10 @@ class IgmpFault_Test < Test::Unit::TestCase
     # A warning, and the Query still elects the peer; the receiver keeps
     # its version.
     old_querier: [:other, 'dropped 0; querier 10.1.0.9 v3 rv 3 qi 60'],
-    # A router in v2 mode adopts the v3 Query's QRV 2 and QQI 125, as it
-    # would in v3 mode. RFC 9776 7.3.1 does not say whether it should; an
-    # RFC 2236 router cannot read them.
-    newer_querier: [:other, 'dropped 0; querier 10.1.0.9 v2 rv 2 qi 125'],
+    # A router in v2 mode keeps its own robustness 3 and Query Interval
+    # 60, not the v3 Query's QRV 2 and QQI 125: an RFC 2236 router cannot
+    # read them (docs/igmp.md, "A router configured for v2").
+    newer_querier: [:other, 'dropped 0; querier 10.1.0.9 v2 rv 3 qi 60'],
     # QRV 0: the configured robustness, 3, which 4.1.6 allows beside the
     # default; the QQI, 125, adopted.
     qrv_zero: [:other, 'dropped 0; querier 10.1.0.9 v3 rv 3 qi 125'],
