@@ -73,3 +73,79 @@ RFC does not say what a receiver does: the matrix records it.
 | `crp_no_prefix` | a C-RP-Adv with Prefix Count 0 | record (5059 4.2) | crp_no_prefix; state changed | not measured |
 
 Every receiver run does what the RFC expects in every case it was given.
+
+## IGMP
+
+What pim4rd, as an IGMP router, does with each crafted message of
+`IGMP::Fault`'s catalog (`docs/igmp.md`, "The fault catalog"),
+against what the RFCs expect. It is step 4c of routescope's
+`docs/design/igmp.md`. FRR's column is its step 7, last, and may be
+deferred. Run it again, as root:
+
+```sh
+sudo env "PATH=$PATH" PIM4R_MATRIX_DOC=1 bundle exec ruby -I. test/matrix/igmp_fault_matrix_test.rb
+```
+
+- pim4rd: `test/matrix/igmp_fault_matrix_test.rb`, 2026-12-20, Linux 7.0.0-48-generic, pim4r 0.1.0, Ruby 3.3.8.
+- FRR pimd: not run; step 7.
+
+pim4r-sim (`docs/sim.md`) and pim4rd run in two network namespaces
+joined by a veth pair. pim4rd is 10.1.0.20, with IGMP on that
+interface at the version the entry names, v3 unless it says, a
+robustness of 3 and a Query Interval of 60 s, so a field taken from
+the default shows. The sim is 10.1.0.9, lower, so its General Query
+elects it querier. For each entry pim4rd starts afresh. Then:
+
+- For `query_source_count`, the sim first sends a v3 Report, ALLOW
+  {10.9.9.9, 10.9.9.10} for 239.1.1.1, so the Query has sources to
+  lower.
+- The sim sends the entry from 10.1.0.9, as `POST /api/igmp/fault`,
+  to where it goes: whole, its IP header as the catalog builds it.
+
+A cell says which findings pim4rd counted (`show.igmp_stats`), and
+whether it dropped the message. Then whether its state changed: its
+groups (`show.igmp_groups`: each group, its mode and compatibility,
+its sources, and whether a timer was lowered to the Last Member
+Query Time) and its querier (`show.igmp_interfaces`: the querier,
+version, robustness and Query Interval), read before the entry and
+1.5 s after. When the querier or its timers changed, the cell
+names them: a router takes the QRV of any v3 Query, and the QQI
+while it is not the querier (RFC 9776 4.1.6, 4.1.7).
+Then whether pim4rd warned of a Query of another version (its
+`older_query` event, RFC 9776 7.3.1).
+
+A second test holds the measure: a v3 Report makes a group, a v3
+General Query from the sim makes it querier with its QRV and QQI, a
+Group-and-Source-Specific Query lowers its source, and none of them
+is a finding, a drop or a warning.
+
+The two host entries are not a router's: pim4r-sim's hosts take
+them (`docs/sim.md`). A cell in bold differs from what the RFC
+expects. "record" means the RFC does not say what a receiver does:
+the matrix records it.
+
+| Case | What | RFC expects | pim4rd | FRR pimd |
+| --- | --- | --- | --- | --- |
+| `bad_checksum` | a v3 Report whose checksum is 0x1234 | discard (9776 4.1.2, 4.2.2; RFC 2236 2.3) | bad_checksum, dropped; state unchanged | not measured |
+| `unknown_type` | a message of type 0x30, which IGMP does not define | ignore the message (9776 4) | unknown_type, dropped; state unchanged | not measured |
+| `bad_query_length` | a Query of 10 octets, which no version has | ignore the message (9776 7.1) | bad_query_length, dropped; state unchanged | not measured |
+| `truncated` | a v3 Report of 6 octets, cut before its Number of Group Records | discard (9776 4.1, 4.2; RFC 2236 2) | truncated, dropped; state unchanged | not measured |
+| `query_source_count` | a v3 Query whose Number of Sources is 5, with 1 there | record (9776 4.1.8, 4.2.4) | bad_length; state changed; querier 10.1.0.20 v3 rv 2 qi 60 | not measured |
+| `report_record_count` | a v3 Report whose Number of Group Records is 3, with 1 there | record (9776 4.1.8, 4.2.4) | bad_length; state changed | not measured |
+| `additional_data` | a v2 Report with 4 octets after its fields | ignore the extra octets, use the rest (9776 4.1.10, 4.2.12; RFC 2236 2.5) | additional_data; state changed | not measured |
+| `unknown_record_type` | a v3 Report with a record of type 9 | ignore the record (9776 4.2.13) | unknown_record_type; state changed | not measured |
+| `aux_data` | a v3 Report whose record has 4 octets of auxiliary data | ignore the extra octets, use the rest (9776 4.2.7, 4.2.11) | aux_data; state changed | not measured |
+| `no_router_alert` | a v3 Report without the Router Alert | accept (9776 9.2, 9.3) | no_router_alert; state changed | not measured |
+| `v1_report_without_router_alert` | a v1 Report without the Router Alert, as RFC 1112 hosts send | accept (9776 9.2) | no_router_alert; state changed | not measured |
+| `off_subnet_source` | a v3 Report from 10.99.0.8, on none of the receiver's subnets | accept (9776 9.2, 9.3) | off_subnet_source; state changed | not measured |
+| `zero_source` | a v3 Report from 0.0.0.0 | accept (9776 4.2.14, 9.2, 9.3) | zero_source; state changed | not measured |
+| `ssm_exclude` | a v3 Report's TO_EX for 232.1.1.1, in the SSM range | ignore the record (4604 3.1) | ssm_exclude; state unchanged | not measured |
+| `ssm_old_version` | a v2 Report for 232.1.1.1, in the SSM range | ignore the message (4604 3.5, 3.7) | ssm_old_version, dropped; state unchanged | not measured |
+| `old_querier` | a v2 General Query, to a router configured for v3 | a warning, its version kept (9776 7.3.1; RFC 4604 3.6) | old_querier; state changed; querier 10.1.0.9 v3 rv 3 qi 60; warned | not measured |
+| `newer_querier` | a v3 General Query, to a router configured for v2 | a warning, its version kept (9776 7.3.1) | newer_querier; state changed; querier 10.1.0.9 v2 rv 3 qi 60; warned | not measured |
+| `qrv_zero` | a v3 General Query with QRV 0 | the default for the field's 0 (9776 4.1.6) | qrv_zero; state changed; querier 10.1.0.9 v3 rv 3 qi 125 | not measured |
+| `qqi_zero` | a v3 General Query with QQIC 0 | the default for the field's 0 (9776 4.1.7, 8.2) | qqi_zero; state changed; querier 10.1.0.9 v3 rv 2 qi 125 | not measured |
+| `general_query_not_all_systems` | a v3 General Query to 224.0.0.2, at a host | ignore the message (9776 9.1) | a host's | a host's |
+| `query_without_router_alert` | a v3 General Query without the Router Alert, at a host | ignore the message (9776 9.1) | a host's | a host's |
+
+Every receiver run does what the RFC expects in every case it was given.

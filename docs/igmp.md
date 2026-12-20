@@ -283,13 +283,18 @@ IGMP::Fault.context(:bad_checksum, peer: '10.1.0.9', receiver: '10.1.0.1')   # w
 Report, accepted under every policy, since RFC 1112's hosts send no
 Router Alert; and a Query at a host, which a host ignores (9.1).
 
+What `pim4rd` does with each router entry, sent whole by `pim4r-sim`
+over real sockets, is the IGMP section of `docs/fault-matrix.md`
+(step 4c): every entry does what the RFCs expect.
+
 ## In pim4r-sim
 
 `pim4r-sim` runs IGMP hosts, each an `IGMP::Host` with an address of
 its own, and sends any IGMP packet or catalog entry whole, its IP
 header included: `/api/igmp/hosts`, `join`, `send` and `fault`
-(`docs/sim.md`, "IGMP"). It is step 4b; the fault
-matrix against `pim4rd` and the behaviours come next.
+(`docs/sim.md`, "IGMP"). It is step 4b; step 4c, the fault matrix
+against `pim4rd`, sends each catalog entry with it, and the behaviours
+come next.
 
 ## Tests
 
@@ -345,3 +350,11 @@ matrix against `pim4rd` and the behaviours come next.
   querier and the timers adopted; and this document names every entry.
   `lenient` leaves the same state as `rfc`; `strict` differs only on
   `no_router_alert` and `off_subnet_source`, which it drops.
+- `test/matrix/igmp_fault_matrix_test.rb`: each router entry sent whole
+  by `pim4r-sim` to a fresh `pim4rd` in network namespaces, its cell
+  held to the RFC, and a control that valid messages change what a cell
+  reads and are no finding, drop or warning (`docs/fault-matrix.md`,
+  "IGMP"). Root.
+- `test/unit/docs/fault_matrix_test.rb`: the IGMP section has a row per
+  entry, what the RFC expects as the catalog says, `pim4rd`'s column
+  measured and agreeing, and is what `docs/fault-matrix.json` renders.
