@@ -21,6 +21,7 @@
 #++
 
 require 'test/unit'
+require 'net/http'
 require 'pim/sim/http'
 require 'pim/runtime/clock'
 require_relative 'sim_io'
@@ -45,10 +46,12 @@ class SimHttp_Test < Test::Unit::TestCase
     s, a = @http.handle('GET', '/')
     assert_equal 200, s
     assert_equal 'X-PIM4R: routescope', a[:post_header]
-    assert_equal %w[/api/behave /api/bsr /api/fault /api/join /api/neighbor /api/register /api/send /api/stop],
+    assert_equal %w[/api/behave /api/bsr /api/fault /api/igmp/fault /api/igmp/hosts /api/igmp/join /api/igmp/send
+                    /api/join /api/neighbor /api/register /api/send /api/stop],
                  a[:actions].keys
     assert_equal %w[case to], a[:actions]['/api/fault'], 'each with the keys it takes'
-    assert_equal %w[/api/catalog /api/events /api/info /api/received /api/sent /api/status], a[:reads]
+    assert_equal %w[case interface from], a[:actions]['/api/igmp/fault']
+    assert_equal %w[/api/catalog /api/events /api/igmp/hosts /api/info /api/received /api/sent /api/status], a[:reads]
   end
 
   # routescope docs/design/pim-views.md, question 1: api.info's shape,
@@ -58,14 +61,29 @@ class SimHttp_Test < Test::Unit::TestCase
     s, a = @http.handle('GET', '/api/info')
     assert_equal 200, s
     assert_equal [PIM::VERSION, 1, 0], a.values_at(:version, :api, :event_seq)
-    assert_equal ['GET /api/catalog', 'GET /api/events', 'GET /api/info', 'GET /api/received', 'GET /api/sent',
-                  'GET /api/status', 'POST /api/behave', 'POST /api/bsr', 'POST /api/fault', 'POST /api/join',
-                  'POST /api/neighbor', 'POST /api/register', 'POST /api/send', 'POST /api/stop'], a[:methods]
+    assert_equal ['GET /api/catalog', 'GET /api/events', 'GET /api/igmp/hosts', 'GET /api/info', 'GET /api/received',
+                  'GET /api/sent', 'GET /api/status', 'POST /api/behave', 'POST /api/bsr', 'POST /api/fault',
+                  'POST /api/igmp/fault', 'POST /api/igmp/hosts', 'POST /api/igmp/join', 'POST /api/igmp/send',
+                  'POST /api/join', 'POST /api/neighbor', 'POST /api/register', 'POST /api/send', 'POST /api/stop'],
+                 a[:methods]
     assert_equal Sim::Injector::EVENT_KINDS.map(&:to_s), a[:event_kinds]
     assert_equal 1, @calls, 'on the loop'
     @http.handle('POST', '/api/neighbor', POST, NEIGHBOR)
     assert_operator @http.handle('GET', '/api/info')[1][:event_seq], :>, 0, 'the sequence of its last event'
     assert_equal 405, @http.handle('POST', '/api/info', POST)[0]
+  end
+
+  # /api/igmp/hosts is both: a GET reads the hosts, a POST starts some,
+  # with the header like any POST.
+  def test_a_path_both_read_and_posted
+    s, a = @http.handle('GET', '/api/igmp/hosts')
+    assert_equal [200, []], [s, a[:hosts]]
+    assert_equal 403, @http.handle('POST', '/api/igmp/hosts', {}, '{}')[0]
+    s, a = @http.handle('POST', '/api/igmp/hosts', POST, '{"interface": "eth1"}')
+    assert_equal [400, 'address is required'], [s, a[:error]]
+    s, a = @http.handle('DELETE', '/api/igmp/hosts')
+    assert_equal [405, '/api/igmp/hosts is a GET or a POST'], [s, a[:error]]
+    assert_equal [405, '/api/igmp/join is a POST'], @http.handle('GET', '/api/igmp/join').then { [_1[0], _1[1][:error]] }
   end
 
   def test_reads_run_on_the_loop
@@ -110,6 +128,37 @@ class SimHttp_Test < Test::Unit::TestCase
     assert_equal 400, @http.handle('POST', '/api/neighbor', POST, '{"interface":"e0","address":"10.1.0.9","colour":1}')[0]
     assert_equal 400, @http.handle('POST', '/api/fault', POST, '{"case":"bad_version","to":"10.1.0.1"}')[0], 'no neighbor'
     assert_equal 400, @http.handle('GET', '/api/events?since=x')[0]
+  end
+
+  # An action only from the loopback: on another bind, reads answer any
+  # address and actions are refused, so no one on the segment drives the
+  # lab's injector.
+  def test_actions_only_from_the_loopback
+    s, a = @http.handle('POST', '/api/neighbor', POST, NEIGHBOR, peer: '10.0.0.5')
+    assert_equal [403, 'an action is taken from the loopback only, not from 10.0.0.5: reach pim4r-sim with docker exec'],
+                 [s, a[:error]]
+    assert_equal 403, @http.handle('POST', '/api/igmp/send', POST, '{}', peer: 'fe80::1')[0]
+    assert_equal 200, @http.handle('GET', '/api/status', {}, '', peer: '10.0.0.5')[0]
+    %w[127.0.0.1 127.0.0.2 ::1 ::ffff:127.0.0.1].each do |peer|
+      assert_equal 200, @http.handle('POST', '/api/stop', POST, '', peer: peer)[0], peer
+    end
+    assert_equal 'loopback', @http.index[1][:actions_from]
+  end
+
+  # On a bind of every address, a request from this machine's own
+  # address on the segment arrives from it, not from the loopback.
+  def test_a_socket_from_another_address
+    addr = Socket.ip_address_list.find { _1.ipv4? && !_1.ipv4_loopback? }&.ip_address
+    omit 'no IPv4 address but the loopback' unless addr
+    http = Sim::Http.new(@http.injector, bind: '0.0.0.0', port: 0).start
+    ask = lambda do |host, method, path|
+      Net::HTTP.start(host, http.port) { |h| h.send_request(method, path, method == 'POST' ? '{}' : nil, 'X-PIM4R' => 'routescope') }
+    end
+    assert_equal '403', ask.call(addr, 'POST', '/api/stop').code
+    assert_equal '200', ask.call(addr, 'GET', '/api/status').code
+    assert_equal '200', ask.call('127.0.0.1', 'POST', '/api/stop').code
+  ensure
+    http&.stop
   end
 
   def test_address

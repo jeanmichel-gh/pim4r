@@ -151,11 +151,18 @@ module IGMP
       e = entry(name)
       return e[:dst] if e[:dst]
 
-      m = build(name, peer: peer, receiver: receiver)
-      case m
+      to(build(name, peer: peer, receiver: receiver))
+    end
+
+    # Where a message of its type goes: a v3 Report, or a message of no
+    # known type, to 224.0.0.22; a v1 or v2 Report to its group; a
+    # General Query to 224.0.0.1, a specific one to its group; a Leave
+    # to 224.0.0.2.
+    def to(message)
+      case message
       when V3Report, Message::Unknown then Message::ALL_V3_ROUTERS
-      when Report then m.group
-      when Query then m.group == '0.0.0.0' ? Message::ALL_SYSTEMS : m.group
+      when Report then message.group
+      when Query then message.group == '0.0.0.0' ? Message::ALL_SYSTEMS : message.group
       else Message::ALL_ROUTERS
       end
     end

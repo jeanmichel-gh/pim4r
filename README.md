@@ -9,7 +9,8 @@ forwarding, its client `pim4r-cli`, the injector `pim4r-sim`,
 `pim4r capture`, which dissects PIM for routescope's packet pane. IGMP
 has its codec, its receive rules, its router and host sides on a
 manual clock, and its router side in `pim4rd`, opted into per interface
-(`docs/igmp.md`); its hosts in `pim4r-sim` and its capture come next.
+(`docs/igmp.md`), and hosts in `pim4r-sim` (`docs/sim.md`); its capture
+comes next.
 
 The design is routescope's `docs/design/pim-sm.md`, approved
 2026-12-08, with `docs/design/igmp.md` for IGMP. It is built to

@@ -60,7 +60,7 @@ module PIM
       # gives; answers the exit status. on_start: called with the HTTP
       # API once it listens. make_io and make_mrib: the injector's, for
       # a test without root; routes: false leaves the route monitor out.
-      def start(argv, stop: nil, on_start: nil, make_io: nil, make_mrib: nil, routes: true)
+      def start(argv, stop: nil, on_start: nil, make_io: nil, make_mrib: nil, make_igmp_io: nil, routes: true)
         opts = parse(argv)
         return usage(0) if opts[:help]
         if opts[:version]
@@ -74,8 +74,9 @@ module PIM
         logger = Logging.to_io(opts[:log] || '-', level: opts[:debug] ? :debug : :info)
         runner = nil
         make_io ||= ->(**o) { Daemon::Io.new(**o, logger: logger) }
+        make_igmp_io ||= ->(**o) { IgmpIo.new(**o, logger: logger) }
         injector = Injector.new(clock: Runtime::MonotonicClock.new, make_io: make_io, make_mrib: make_mrib || -> {},
-                                push: ->(job) { runner.push(job) })
+                                push: ->(job) { runner.push(job) }, make_igmp_io: make_igmp_io)
         runner = Daemon::Runner.new(core: injector, io: injector.sockets, logger: logger).start
         if routes
           monitor = Netlink::Monitor.new
