@@ -43,6 +43,34 @@ class DaemonServer_Test < Test::Unit::TestCase
     end
   end
 
+  # What the kernel's reader pushes before the Runner exists is kept,
+  # and given to it in order once it does; then each item goes straight
+  # on. Before, the reader's push called a nil runner and its thread
+  # died, so pim4rd ran on without IGMP or upcalls.
+  def test_the_handoff_keeps_what_comes_before_the_runner
+    handoff = PIM::Daemon::Server::Handoff.new
+    handoff.push([:igmp, 'eth2', 'a'])
+    handoff.push([:upcall, :nocache])
+    got = []
+    runner = Object.new
+    runner.define_singleton_method(:push) { |item| got << item }
+    handoff.to(runner)
+    handoff.push([:igmp, 'eth2', 'b'])
+    assert_equal [[:igmp, 'eth2', 'a'], [:upcall, :nocache], [:igmp, 'eth2', 'b']], got
+  end
+
+  # IGMP's prefixes, from the kernel's addresses with their netmasks:
+  # each IPv4 one of the interface, none for an interface without.
+  def test_igmp_subnets_from_the_kernel
+    a = Struct.new(:name, :addr, :netmask)
+    ifaddrs = [a.new('eth2', Addrinfo.ip('10.0.98.1'), Addrinfo.ip('255.255.255.0')),
+               a.new('eth2', Addrinfo.ip('10.0.97.130'), Addrinfo.ip('255.255.255.128')),
+               a.new('eth2', Addrinfo.ip('fe80::1'), Addrinfo.ip('ffff:ffff:ffff:ffff::')),
+               a.new('eth3', nil, nil)]
+    assert_equal({ 'eth2' => ['10.0.98.0/24', '10.0.97.128/25'], 'eth3' => [] },
+                 PIM::Daemon::Server.subnets(%w[eth2 eth3], ifaddrs))
+  end
+
   def test_help_version_and_a_file_needed
     assert_equal 0, run_server(%w[-h])[0]
     assert_equal [0, "#{PIM::VERSION}\n"], run_server(%w[-v])[0, 2]

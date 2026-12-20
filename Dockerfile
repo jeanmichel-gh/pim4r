@@ -49,8 +49,9 @@ LABEL org.opencontainers.image.title="pim4r" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 
 WORKDIR /app
-COPY pim4r.rb pim4r.gemspec LICENSE.txt COPYING README.md ./
+COPY pim4r.rb igmp.rb pim4r.gemspec LICENSE.txt COPYING README.md ./
 COPY pim/ pim/
+COPY igmp/ igmp/
 COPY exe/ exe/
 COPY docs/ docs/
 ENV PATH=/app/exe:$PATH \

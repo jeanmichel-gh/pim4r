@@ -27,5 +27,33 @@
       "null_register_checksum": "null_register_checksum, discarded; state unchanged",
       "crp_no_prefix": "crp_no_prefix; state changed"
     }
+  },
+  "igmp": {
+    "pim4rd": {
+      "date": "2026-12-20",
+      "kernel": "7.0.0-48-generic",
+      "versions": "pim4r 0.1.0, Ruby 3.3.8",
+      "cells": {
+        "bad_checksum": "bad_checksum, dropped; state unchanged",
+        "unknown_type": "unknown_type, dropped; state unchanged",
+        "bad_query_length": "bad_query_length, dropped; state unchanged",
+        "truncated": "truncated, dropped; state unchanged",
+        "query_source_count": "bad_length; state changed; querier 10.1.0.20 v3 rv 2 qi 60",
+        "report_record_count": "bad_length; state changed",
+        "additional_data": "additional_data; state changed",
+        "unknown_record_type": "unknown_record_type; state changed",
+        "aux_data": "aux_data; state changed",
+        "no_router_alert": "no_router_alert; state changed",
+        "v1_report_without_router_alert": "no_router_alert; state changed",
+        "off_subnet_source": "off_subnet_source; state changed",
+        "zero_source": "zero_source; state changed",
+        "ssm_exclude": "ssm_exclude; state unchanged",
+        "ssm_old_version": "ssm_old_version, dropped; state unchanged",
+        "old_querier": "old_querier; state changed; querier 10.1.0.9 v3 rv 3 qi 60; warned",
+        "newer_querier": "newer_querier; state changed; querier 10.1.0.9 v2 rv 3 qi 60; warned",
+        "qrv_zero": "qrv_zero; state changed; querier 10.1.0.9 v3 rv 3 qi 125",
+        "qqi_zero": "qqi_zero; state changed; querier 10.1.0.9 v3 rv 2 qi 125"
+      }
+    }
   }
 }

@@ -25,6 +25,8 @@ require 'pim/behaviour'
 require 'pim/daemon/config'
 require 'pim/daemon/core'
 require 'pim/daemon/events'
+require 'pim/sim/igmp'
+require 'pim/sim/igmp_io'
 
 module PIM
   module Sim
@@ -54,6 +56,8 @@ module PIM
     # actions, and #sockets stands for the Io the Runner writes to; the
     # Io comes with the neighbor, from make_io.
     class Injector
+      include Igmp
+
       # A Behaviour script's keys, in neighbor and behave.
       SCRIPT = %w[after period group source upstream rp priority bsr_address].freeze
       # The neighbor's keys from pim4rd's file, for its one interface and
@@ -69,9 +73,9 @@ module PIM
         'fault' => %w[case to],
         'join' => %w[group source rpt prune upstream keep holdtime],
         'register' => %w[source group rp count interval null border],
-        'stop' => %w[script joins registers]
-      }.freeze
-      EVENT_KINDS = %i[neighbor behave bsr send fault join register received stop].freeze
+        'stop' => %w[script joins registers igmp]
+      }.merge(Igmp::ACTIONS).freeze
+      EVENT_KINDS = %i[neighbor behave bsr send fault join register received stop igmp].freeze
       # The messages received kept for /api/received.
       KEPT = 100
       # A kept Join/Prune is sent again every t_periodic, with a
@@ -83,12 +87,15 @@ module PIM
       attr_reader :clock, :events, :sockets
 
       # make_io: called with interfaces: and push:, answers an Io not
-      # started. make_mrib: answers the neighbor's MRIB, nil for pim4rd's
-      # own, the kernel's routes. random: the neighbor's, for its GenID
-      # and its timers.
-      def initialize(clock:, make_io:, push: ->(_job) {}, make_mrib: -> {}, random: Random.new, events: nil)
+      # started. make_igmp_io: called with interface: and push:, answers
+      # an IgmpIo not started. make_mrib: answers the neighbor's MRIB, nil
+      # for pim4rd's own, the kernel's routes. random: the neighbor's, for
+      # its GenID and its timers, and the IGMP hosts'.
+      def initialize(clock:, make_io:, push: ->(_job) {}, make_mrib: -> {}, random: Random.new, events: nil,
+                     make_igmp_io: ->(**o) { IgmpIo.new(**o) })
         @clock = clock
         @make_io = make_io
+        @make_igmp_io = make_igmp_io
         @make_mrib = make_mrib
         @push = push
         @random = random
@@ -97,6 +104,7 @@ module PIM
         @neighbor = nil
         @sockets = Sockets.new(self)
         reset_counts
+        igmp_reset
       end
 
       def now = @clock.now
@@ -115,7 +123,8 @@ module PIM
       def routes_changed = call(&:routes_changed)
 
       def next_due
-        [@neighbor && @neighbor[:runner].next_due, *@joins.map { _1[:at] }, *@registers.map { _1[:at] }].compact.min
+        [@neighbor && @neighbor[:runner].next_due, *@joins.map { _1[:at] }, *@registers.map { _1[:at] },
+         igmp_next_due].compact.min
       end
 
       def tick
@@ -136,11 +145,14 @@ module PIM
         @registers.reject! { _1[:left].zero? }
         due = @neighbor && @neighbor[:runner].next_due
         out = count(out)
-        out + (due && due <= now ? call(&:tick) : [])
+        out + (due && due <= now ? call(&:tick) : []) + igmp_tick
       end
 
-      # The Runner's stop: the neighbor's goodbye.
-      def stop = @neighbor ? stop_neighbor : []
+      # The Runner's stop: the hosts' leaves and the neighbor's goodbye.
+      def stop
+        igmp_stop
+        @neighbor ? stop_neighbor : []
+      end
 
       # ---- the API
 
@@ -153,7 +165,8 @@ module PIM
       end
 
       def status
-        { version: PIM::VERSION, uptime: (now - @started).round(1), neighbor: neighbor_row }.compact
+        igmp = { hosts: @igmp[:hosts].size, interfaces: @igmp[:ios].keys } unless @igmp[:ios].empty?
+        { version: PIM::VERSION, uptime: (now - @started).round(1), neighbor: neighbor_row, igmp: igmp }.compact
       end
 
       def sent = deep_dup(@sent)
@@ -165,7 +178,11 @@ module PIM
           faults: Fault.catalog.map { |e| e.except(:build, :context) },
           behaviours: Behaviour::SCRIPTS.map do |name, (does, expect, rfc)|
             { name: name, description: does, expect: expect, rfc: "RFC #{rfc}", needs: Behaviour::NEEDS.fetch(name, []) }
-          end }
+          end,
+          igmp_faults: IGMP::Fault.catalog.map do |e|
+            e.slice(:name, :finding, :description, :action, :escalate, :rfc).merge(receiver: IGMP::Fault.role(e[:name])).compact
+          end,
+          igmp_behaviours: IGMP::Behaviour.names.map { Igmp.behaviour_row(_1) } }
       end
 
       # The sequence of its last event, 0 before any.
@@ -240,10 +257,12 @@ module PIM
 
       # Ends the neighbor: a candidate's withdrawal, its Hellos with
       # Holdtime 0; its socket closes. With script: true, only its script,
-      # and the Core goes on; with joins: or registers:, only those kept.
+      # and the Core goes on; with joins: or registers:, only those kept;
+      # with igmp: true, only the IGMP hosts, each leaving its groups.
       def do_stop(b)
-        if b['script'] || b['joins'] || b['registers']
+        if b['script'] || b['joins'] || b['registers'] || b['igmp']
           out = {}
+          out[:igmp] = igmp_stop if b['igmp']
           if b['joins']
             out[:joins] = @joins.size
             @joins.clear
@@ -584,7 +603,41 @@ module PIM
       # The Runner's io: the neighbor's Io, when there is a neighbor.
       class Sockets
         def initialize(injector) = @injector = injector
-        def act(actions) = @injector.io&.act(actions)
+
+        # IGMP's packets to their interface's IgmpIo, the rest to the
+        # neighbor's Io. A host's v1 or v2 Report, once sent, is heard by
+        # the other hosts, and what they send then goes out the same way.
+        # A packet that fails to go stops none of the others, since their
+        # hosts' timers are spent: each is tried, then the first error is
+        # raised, for the Runner's log or the action's answer.
+        def act(actions)
+          igmp, pim = Array(actions).partition { _1.is_a?(Igmp::Out) }
+          heard = []
+          errors = []
+          igmp.each do |o|
+            io = @injector.igmp_io(o.interface) or next
+            begin
+              io.act([o])
+            rescue StandardError => e
+              errors << e
+              next
+            end
+            heard.concat(@injector.igmp_sent(o)) if o.heard
+          end
+          attempt(errors) { @injector.io&.act(pim) } unless pim.empty?
+          attempt(errors) { act(heard) } unless heard.empty?
+          raise errors.first unless errors.empty?
+
+          nil
+        end
+
+        private
+
+        def attempt(errors)
+          yield
+        rescue StandardError => e
+          errors << e
+        end
       end
     end
   end

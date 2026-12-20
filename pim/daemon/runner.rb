@@ -129,6 +129,7 @@ module PIM
       rescue StandardError => e
         what = case job[0]
                when :packet then "a packet on #{job[1]}"
+               when :igmp then "an IGMP packet on #{job[1]}"
                when :upcall then "a #{job[1]} upcall on #{job[2]}"
                else job[0].to_s
                end
@@ -141,6 +142,7 @@ module PIM
           guard([:drain]) { @drain.call }
           upcalls
           act(@core.receive(job[1], job[2]))
+        when :igmp then act(@core.receive_igmp(job[1], job[2]))
         when :upcalls then upcalls
         when :routes then @routes_changed = true
         when :call

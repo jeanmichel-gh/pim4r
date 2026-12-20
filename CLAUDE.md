@@ -61,9 +61,13 @@ is not `master`.
   it.
 - Every merge is a merge commit. The repository allows nothing else.
 - CI runs on pull requests into either branch, and on pushes to both.
-  Both branches require its checks and cannot be deleted. No review is
-  required. `master` refuses a force push; `develop-pim4r` takes one,
-  for the rebase below, and only for that.
+  Both branches require a pull request and the four unit jobs, ruby 3.2
+  to 4.0, and cannot be deleted. No review is required. `master`
+  refuses a force push; `develop-pim4r` allows one, for the rebase
+  below, and only for that. But the pull request rule refuses every
+  direct push, the rebase's too: on 2026-12-19 GitHub declined it before
+  #34, so `develop-pim4r` went into `master` without it. The rebase
+  waits until the owner lets that push through.
 - **`develop-pim4r` is rebased onto `master`** whenever `master` has
   moved, and before the merge into `master`, keeping each topic's merge
   commit (develop-branch.md, rule 8):
@@ -171,32 +175,58 @@ pim/daemon/         pim4rd and pim4r-cli (docs/daemon.md): config.rb, the
                     file; core.rb, Neighbors per interface, one Tree, the
                     MRIB, the events and the kernel's entries; io.rb,
                     the raw sockets; kernel.rb, the kernel's multicast
-                    forwarding, its VIFs, entries and upcalls;
-                    deliver.rb, a packet sent out of an interface as it
-                    is; runner.rb, the one thread; api.rb, the JSON-lines
+                    forwarding, its VIFs, entries and upcalls, and
+                    IGMP's packets on the same socket; igmp.rb, IGMP's
+                    Router per interface, its checks, counts and events
+                    (docs/igmp.md, "In pim4rd"); deliver.rb, a packet
+                    sent out of an interface as it is; runner.rb, the one
+                    thread; api.rb, the JSON-lines
                     API; events.rb; server.rb, the program; client.rb
                     and cli.rb, pim4r-cli
 pim/sim/            pim4r-sim (docs/sim.md): injector.rb, the neighbor and
-                    the actions; http.rb, the API; config.rb, its file;
-                    server.rb, the program
+                    the actions; igmp.rb, the IGMP hosts and packets;
+                    igmp_io.rb, IGMP's AF_PACKET socket; http.rb, the API;
+                    config.rb, its file; server.rb, the program
 pim/flow.rb         pim4r-flow (docs/flow.md): send and listen, JSON lines
 pim/capture.rb      pim4r capture (docs/capture.md): its options, tcpdump,
                     one JSON line per frame; not loaded by pim4r.rb
 pim/capture/        field.rb, a field's shape; pcap.rb, the pcap reader;
                     frame.rb, Ethernet or Linux cooked, IPv4 or IPv6;
                     dissect.rb, PIM walked from its octets
-igmp/               IGMP, after PIM-SM's step 5 (igmp.md)
+igmp.rb             IGMP alone: require 'igmp'; pim4r.rb loads it too
+igmp/               IGMP (routescope docs/design/igmp.md), knowing nothing of
+                    PIM: codec.rb, IGMP::Codec, the checksum and RFC 9776
+                    4.1.1's time codes; message.rb, IGMP::Message, the
+                    registry and Message::Unknown; query.rb, the Query of
+                    all three versions; report.rb, the v1 and v2 Reports
+                    and the Leave; v3_report.rb, the v3 Report and its
+                    GroupRecord; validation.rb, IGMP::Validation; the
+                    state machines on a manual clock (docs/igmp.md):
+                    timers.rb, section 8; querier.rb, the election and
+                    General Queries; group.rb, a router's state for one
+                    group, Tables 7 to 10 and 12; router.rb, one
+                    interface's Querier and Groups; host.rb, a host's
+                    side, section 5 and 7.2; send.rb, IGMP::Send;
+                    fault.rb, IGMP::Fault, the catalog of crafted
+                    packets (docs/igmp.md, "The fault catalog");
+                    behaviour.rb, IGMP::Behaviour, hosts and routers
+                    that misbehave over time (docs/igmp.md, "Behaviours")
 exe/                the programs: pim4rd, pim4r-cli, pim4r-sim, pim4r (capture),
                     pim4r-flow
 Dockerfile          the images routescope builds: pim4r (pim4rd, pim4r-cli,
                     pim4r-sim, pim4r-flow) and, with --target capture, pim4r-capture;
                     --target test runs the unit tier
-test/unit/          the unit tier: one test file per source file
+test/unit/          the unit tier: one test file per source file;
+                    test/unit/igmp/ for igmp/
 test/unit/docs/     tests that hold docs/ to the code
 test/functional/    the functional tier: programs in one process;
                     section_three_test.rb, RFC 7761 section 3 on Net;
                     bsr_election_test.rb, a BSR election on CoreNet;
-                    property_test.rb, the property on random topologies
+                    property_test.rb, the property on random topologies;
+                    igmp_lan_test.rb, IGMP's routers and hosts on a LAN;
+                    igmp_behaviour_test.rb, each IGMP::Behaviour against
+                    an IGMP::Router; igmp_receivers_test.rb, IGMP on Net
+                    with PIM's Trees, receiver LANs and their asserts
 test/interop/       the interop tier: against FRR's pimd, root. lab.rb
                     runs FRR natively or from its image; hello_peer.rb
                     is our side, Neighbors and Tree on a raw socket;
@@ -208,9 +238,11 @@ test/kernel/        step 0's measurements of the kernel, root, kept as
                     three pim4rds through the kernel; capture_test.rb
                     runs pim4r capture on a veth, with pim_send.rb
                     sending PIM from the other end; sim_test.rb runs
-                    pim4r-sim against pim4rd
+                    pim4r-sim against pim4rd, sim_igmp_test.rb its IGMP
+                    hosts
 test/matrix/        fault_matrix_test.rb, pim4rd's column of the fault
-                    matrix, root (docs/fault-matrix.md)
+                    matrix, root (docs/fault-matrix.md);
+                    igmp_fault_matrix_test.rb, its IGMP section
 test/support/       helpers for the tests; netns.rb, the kernel tier's
                     namespaces; net.rb, Net: routers, each a
                     Tree and its Neighbors, on LANs in memory, on a
@@ -220,7 +252,10 @@ test/support/       helpers for the tests; netns.rb, the kernel tier's
                     fault_matrix.rb, the matrix's cells and document
 test/fixtures/      captures of FRR's pimd and pim6d, tcpdump's line for
                     each packet (*.tcpdump.txt), and record-frr.sh,
-                    which records them; frr-routes/, FRR's route table
+                    which records them; igmp.pcap, FRR's Queries and
+                    Linux hosts' Reports at v1 to v3, by record-igmp.sh;
+                    igmp-crafted.pcap, the codec's edge cases, by
+                    record-igmp-crafted.rb; frr-routes/, FRR's route table
                     with OSPF, IS-IS, connected and static routes, and
                     record.sh; producers/, FRR's assert metrics beside
                     ospfd's and isisd's routes one hop on, and record.sh
@@ -564,11 +599,10 @@ joins.
 | 5. `Bsr`; its wire check and RP failover with FRR's BSR | In parts: 5a `Bsr` on its own, `docs/bsr.md`, #21; 5b `pim4rd`'s BSR, #22; 5c the wire check both ways against FRR, #23; 5d RP failover through FRR's BSR, `docs/mixed-vendor.md`, #24 |
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md`, #27 |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Built, #28: 7a `pim4r-sim`, `docs/sim.md`; 7b the fault matrix against `pim4rd`, `docs/fault-matrix.md` |
-| 8. routescope: the integration, then a pull request per view | In parts: 8a the image, `pim4r` and `pim4r-capture`, here; 8b `develop-pim4r` into `master`; 8c routescope's pin, checkout and images; the views after |
-| `develop-pim4r` into `master` | After step 7 |
-| 8. routescope: the integration, then its views | Waits for the merge into `master` |
-| 9. pim-lab and pim-frr | Not started |
-| IGMP, `igmp.md`'s steps 1 to 4 | After step 5 |
+| 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
+| `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
+| 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
+| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the receiver LANs with `PIM::Tree` and the property with losses, #43 |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -780,3 +814,106 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   `pim4r-sim` answers `GET /api/info` in `api.info`'s shape, and
   `pim4r-flow` sends a multicast flow or counts it per receiver
   (`docs/flow.md`), for routescope's delivery step.
+- 2026-12-19: #33 merged into `develop-pim4r`, then `develop-pim4r`
+  into `master` again as d0ad4d2 (#34), routescope's pin since its
+  #644. Rule 8's rebase replayed only #33's commits, to the same tree,
+  and GitHub declined its push: both branches require a pull request
+  ("Branches"). #34 merged at once when auto-merge was set: its four
+  required unit jobs had passed, while its kernel and interop jobs ran
+  on; each had passed on the same tree in #33.
+- 2026-12-19: IGMP's step 1, opened as #35: the codec of all three
+  versions, `IGMP::Validation` and the catalog's entries, held to what
+  FRR 10.7.1's pimd and Linux hosts sent (`test/fixtures/igmp.pcap`)
+  and to tcpdump's line for every message, the codec's edge cases
+  included. Validation adds four findings to `igmp.md`'s table, where
+  the RFCs say what to do or nothing: `truncated`, `bad_length`,
+  `additional_data` and `newer_querier`.
+- 2026-12-19: IGMP's step 2, opened as #36: `Querier`, `Group` and
+  `Host` on a manual clock, with every row of Tables 8, 9 and 10 a test,
+  Tables 11 to 14, and a fourth class, `Router`, one interface's
+  `Querier` and `Group`s, which pim4rd will run. A first functional
+  test puts two routers and their hosts on a LAN in memory. The choices
+  the RFCs leave are in `docs/igmp.md`. On the owner's review the same
+  day: each specific Query keeps its own retransmission time; a host's
+  Older Version Querier Present Interval is Linux's 260 s, not 9776
+  8.12's text, measured twice on ospflab; RFC 2236's 10 s window in the
+  older modes; and 4.2.17's split and cut records, in a budget the
+  interface gives.
+- 2026-12-19: IGMP's step 3, opened as #37: IGMP in `pim4rd`, opt in
+  per interface (`igmp:`), read and sent on the multicast routing
+  socket with `IP_PKTINFO`, checked under the interface's policy, its
+  membership given to `Tree` beside the static joins, with
+  `show.igmp_interfaces`, `show.igmp_groups`, `show.igmp_stats`,
+  `clear.igmp` and events of kind `igmp`. 224.0.0.0/24 is left out, as
+  FRR leaves it (RFC 5771 4). Against Linux hosts at v1 to v3 and FRR
+  10.7.1: the querier election both ways, each side reading the other's
+  specific Queries, and a receiver's (S,G) forwarded by whichever is DR
+  while the other queries (`docs/igmp.md`, "With Linux hosts and FRR").
+- 2026-12-19: IGMP's step 4, in four pull requests, as PIM's steps 6
+  and 7 were. 4a, opened as #38: `IGMP::Fault`, one entry for each
+  `Validation` finding and its variants, 21 in all, each the whole IPv4
+  packet, since IGMP's faults are also in the IP header. Each router
+  entry, given to pim4rd's `Core` under each policy, is counted once
+  and leaves the state a table names (the review of #38). It found a
+  router in v2 mode adopting a v3 Query's QRV and QQI, which RFC 9776
+  7.3.1 leaves open; decided in the next entry.
+- 2026-12-19: #39, a router configured for v2 keeps its own robustness
+  and Query Interval when it hears a v3 Query; it still elects by
+  address and warns (the owner, on the review of #38).
+- 2026-12-20: IGMP's 4b, opened as #40: `pim4r-sim`'s IGMP API,
+  `/api/igmp/hosts`, `join`, `send` and `fault`, with no PIM neighbor
+  needed. Each host is an `IGMP::Host` on an address of its own. Its
+  packets go through an `AF_PACKET` socket per interface, measured:
+  a raw IP socket would fill in a source of 0.0.0.0, and would hear
+  a group only after the interface joined it. Its review: a v1 or v2
+  Report of one host now reaches the other hosts once it is sent, so
+  they suppress theirs, and one not sent suppresses nothing and stops
+  none of the others due with it; a stop finishes when a Leave cannot be sent; and every
+  action of the API is taken from the loopback only, whatever the
+  bind. ldp4r-sim, bfd4r-sim, eigrp4r-sim and rip4r-sim, whose API this
+  one copies, still take actions from any address they bind.
+- 2026-12-20: IGMP's 4c, opened as #41: IGMP's section of the fault
+  matrix (`docs/fault-matrix.md`), each router entry of `IGMP::Fault`
+  sent whole by `pim4r-sim` to a fresh `pim4rd` in namespaces, held to
+  the RFC, in CI's fault matrix job. Every entry agrees. pim4rd is
+  10.1.0.20, above the sim, with robustness 3 and a Query Interval of
+  60, so a General Query elects the sim and a default shows. The
+  control found that a Group-and-Source-Specific Query from the sim
+  sets pim4rd's robustness to its QRV while pim4rd stays querier: RFC
+  9776 4.1.6 adopts the QRV of any Query, as `Querier` was built to.
+  Its review: each entry's groups and querier are also held to a
+  table of the state the RFCs lead to, so an ignored record installed
+  or a wrong default fails; a Last Member Query Interval of 5 s, so a
+  lowered timer is still there when read; and a teardown that cleans up
+  after a sim that exited. `test/matrix/fault_matrix_test.rb`, PIM's,
+  has the same teardown, not changed here.
+- 2026-12-20: 4c merged as afbdeea. IGMP's 4d, opened as #42:
+  `IGMP::Behaviour`, the ten behaviours of routescope
+  `docs/design/igmp.md`'s table (`docs/igmp.md`, "Behaviours"), and
+  `POST /api/igmp/behave` in `pim4r-sim` (`docs/sim.md`). `IGMP::Host`
+  gained `version:`, `speak` and `forget`, for an older host and a
+  silent leave. A router script is an `IGMP::Router` of its own, which
+  the sim's hosts hear and which hears them. Each behaviour runs against
+  an `IGMP::Router` in `test/functional/igmp_behaviour_test.rb`, three
+  against `pim4rd` in namespaces. A router script's router also records
+  the link-local groups the kernel of `pim4rd`'s namespace reports.
+  The design's functional cases with `PIM::Tree`, and the property with
+  losses, are left for 4e.
+- 2026-12-20: 4d merged as 55da6b8. IGMP's 4e, opened as #43: the
+  design's functional cases with `PIM::Tree`. `Net` gains IGMP routers
+  and hosts, their membership given to each Tree through
+  `Core.local_membership`, `Core#membership`'s translation made a class
+  method. Receiver LANs where the querier, the DR and the assert winner
+  are three routers, and where the (*,G) and (S,G) winners are two;
+  every check measured against RFC 7761 4.6.2 and 4.6.3, and each test
+  seen to fail with its piece of IGMP taken out. The LAN property gains
+  losses below the robustness, one message of each retransmission
+  train lost but never two in a row. Two early failures were my loss
+  model's, keyed too coarsely, not IGMP's: a train is per group for a
+  mode change or a Group Specific Query, per source otherwise.
+- 2026-12-20: 4e merged as 84a23ca. #44: `docs/igmp.md` gave the
+  Group Membership Interval as 260 s in "With Linux hosts and FRR".
+  With `pim4rd`'s defaults it is 270 s, (2 x 125) + (2 x 10), RFC 9776
+  8.4; 260 s is a host's Older Version Querier Present Interval and a
+  router's Older Host Present Interval. Found on the review of
+  routescope #648.

@@ -42,6 +42,10 @@ module PIM
           pim4r-cli show.mroutes group=239.1.1.1     each (*,G), (S,G) and (S,G,rpt): its machines, olist, SPT bit, timers
           pim4r-cli show.mfc group=239.1.1.1         the kernel's entries beside the ones pim4rd set, with counters
           pim4r-cli show.configuration               the running file
+          pim4r-cli show.igmp_interfaces             each IGMP interface: version, querier, timers in use, groups
+          pim4r-cli show.igmp_groups group=239.1.1.1 each group: mode, timers, compatibility, last reporter, sources
+          pim4r-cli show.igmp_stats                  IGMP messages received and sent, by type, dropped, findings
+          pim4r-cli clear.igmp interface=eth2        a group's state dropped (group=), or every group's, and a Query
           pim4r-cli events.subscribe kinds=neighbor  a stream, one line per event
 
         Options:

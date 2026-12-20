@@ -73,7 +73,13 @@ module PIM
         'show.rpf' => ->(a, p) { a.on_core { |c| c.rpf_view(p['address']) } },
         'show.mroutes' => ->(a, p) { a.on_core { |c| c.mroutes_view(p['group']) } },
         'show.mfc' => ->(a, p) { a.on_core { |c| c.mfc_view.select { p['group'].nil? || _1[:group] == p['group'] } } },
-        'show.configuration' => ->(a, _p) { a.on_core(&:configuration) }
+        'show.configuration' => ->(a, _p) { a.on_core(&:configuration) },
+        # IGMP (docs/igmp.md): its interfaces, groups and counters, and a
+        # group's state dropped, or every group's on an interface.
+        'show.igmp_interfaces' => ->(a, p) { a.on_core { |c| c.igmp_interfaces_view.select { p['interface'].nil? || _1[:interface] == p['interface'] } } },
+        'show.igmp_groups' => ->(a, p) { a.on_core { |c| c.igmp_groups_view(interface: p['interface'], group: p['group']) } },
+        'show.igmp_stats' => ->(a, p) { a.on_core { |c| c.igmp_stats_view.select { p['interface'].nil? || _1[:interface] == p['interface'] } } },
+        'clear.igmp' => ->(a, p) { a.clear_igmp(p) }
       }.freeze
       STREAM_METHODS = %w[events.subscribe events.unsubscribe].freeze
 
@@ -151,6 +157,20 @@ module PIM
 
       def on_core(&block)
         @runner.on_loop(&block)
+      end
+
+      # clear.igmp: interface needed, group not. Its Queries go out at
+      # once, as the Runner's own actions do.
+      def clear_igmp(params)
+        interface = params['interface'] or raise ArgumentError, 'clear.igmp: interface is needed'
+        group = params['group']
+        on_core do |c|
+          raise ArgumentError, "clear.igmp: IGMP does not run on #{interface}" unless c.igmp.router(interface)
+
+          before = c.igmp_groups_view(interface: interface).size
+          @runner.act(c.clear_igmp(interface, group: group))
+          { interface: interface, group: group, cleared: before - c.igmp_groups_view(interface: interface).size }
+        end
       end
 
       private

@@ -41,8 +41,20 @@ module PIM
     #
     # Core reads counts and entries; Runner calls act with what Core
     # answered.
+    #
+    # The same socket is IGMP's (docs/igmp.md, "In pim4rd"): the kernel
+    # gives a packet with the Router Alert, which every IGMP message from
+    # a Linux host has, only to the multicast routing socket. On each
+    # interface whose file says igmp it joins 224.0.0.22 and 224.0.0.2,
+    # without which the v3 Reports and Leaves do not come (measured,
+    # igmp.md, "What exists"). IP_PKTINFO names the interface each came
+    # on; it is pushed as [:igmp, interface, packet]. A Query goes out
+    # from the same socket, its interface and source in IP_PKTINFO, with
+    # TTL 1 and the Router Alert (RFC 9776 4).
     class Kernel
       PROC_CACHE = '/proc/net/ip_mr_cache'
+      ROUTER_ALERT = "\x94\x04\x00\x00".b
+      IGMP_GROUPS = %w[224.0.0.22 224.0.0.2].freeze
 
       # A kernel entry, as /proc/net/ip_mr_cache has it: iif nil for an
       # unresolved one, whose packets wait for their entry.
@@ -50,10 +62,13 @@ module PIM
 
       attr_reader :vifs
 
-      # interfaces: names, in the file's order. mroute, deliver: given by
-      # a test. cache: the file to read the entries from.
-      def initialize(interfaces:, push:, logger: ->(_l, _m) {}, mroute: nil, deliver: nil, cache: PROC_CACHE)
+      # interfaces: names, in the file's order. igmp: the names whose file
+      # says igmp, to their addresses. mroute, deliver: given by a test.
+      # cache: the file to read the entries from.
+      def initialize(interfaces:, push:, igmp: {}, logger: ->(_l, _m) {}, mroute: nil, deliver: nil, cache: PROC_CACHE)
         @names = interfaces
+        @igmp = igmp
+        @ifindex = {}
         @push = push
         @log = logger
         @mroute = mroute
@@ -71,10 +86,12 @@ module PIM
           index = Socket.getifaddrs.find { _1.name == name }&.ifindex or raise Errno::ENODEV, "interface #{name}"
           @mroute.add_vif(Mroute::Vif.new(index: i, ifindex: index))
           @vifs[i] = name
+          @ifindex[name] = index
         end
         @mroute.add_vif(Mroute::Vif.new(index: @names.size, flags: Mroute::VIFF_REGISTER))
         @vifs[@names.size] = Tree::REGISTER_VIF
         @by_name = @vifs.invert
+        start_igmp
         @thread = reader
         self
       rescue Errno::EADDRINUSE
@@ -91,6 +108,7 @@ module PIM
             @mroute.add_mfc(Mroute::Mfc.new(source: a.source, group: a.group, parent: @by_name.fetch(a.iif), oifs: oifs))
           when Core::MfcGone then @mroute.del_mfc(a.source, a.group)
           when Core::Forwarded then @deliver.send_on(a.interface, a.packet)
+          when Igmp::Send then send_igmp(a)
           end
         rescue SystemCallError, IOError, KeyError => e
           @log.call(:warn, "#{a}: not done: #{e.message}")
@@ -106,8 +124,8 @@ module PIM
         sock = @mroute&.socket or return 0
         @reading.synchronize do
           n = 0
-          while (data = sock.recv_nonblock(65_535, exception: false)).is_a?(String)
-            n += 1 if pushed(data)
+          while (got = sock.recvmsg_nonblock(65_535, 0, 512, exception: false)).is_a?(Array)
+            n += 1 if pushed(*got)
           end
           n
         end
@@ -142,12 +160,47 @@ module PIM
 
       private
 
-      # An upcall pushed, with its VIF named; nil for none.
-      def pushed(data)
+      # The IGMP side of the socket: what it joins and how it sends.
+      def start_igmp
+        return if @igmp.empty?
+
+        sock = @mroute.socket
+        sock.setsockopt(:IP, :PKTINFO, [1].pack('i'))
+        sock.setsockopt(:IP, :MULTICAST_TTL, [1].pack('i'))
+        sock.setsockopt(:IP, :MULTICAST_LOOP, [0].pack('i'))
+        sock.setsockopt(:IP, :OPTIONS, ROUTER_ALERT)
+        @igmp.each do |name, address|
+          index = @ifindex.fetch(name)
+          IGMP_GROUPS.each do |g|
+            # struct ip_mreqn: the group, the address, the ifindex.
+            sock.setsockopt(:IP, :ADD_MEMBERSHIP, IPAddr.new(g).hton + IPAddr.new(address).hton + [index].pack('i'))
+          end
+        end
+        @igmp_by_index = @igmp.keys.to_h { [@ifindex.fetch(_1), _1] }
+      end
+
+      def send_igmp(a)
+        src = Addrinfo.ip(a.src)
+        @mroute.socket.sendmsg(a.message.encode, 0, Socket.sockaddr_in(0, a.dst.to_s),
+                               Socket::AncillaryData.ip_pktinfo(src, @ifindex.fetch(a.interface), src))
+      end
+
+      # A packet of protocol 2 on an IGMP interface: an IGMP message, its
+      # interface from IP_PKTINFO; else an upcall, its VIF named. nil for
+      # neither.
+      def pushed(data, _addr = nil, _flags = nil, *controls)
+        return igmp(data, controls) if data.bytesize >= 20 && data.getbyte(9) == Socket::IPPROTO_IGMP
+
         up = Mroute.upcall(data) or return
         name = @vifs[up.vif] or return
         @log.call(:debug, "upcall #{up.type} on #{name}: (#{up.source},#{up.group})")
         @push.call([:upcall, up.type, name, up.source, up.group, up.packet])
+      end
+
+      def igmp(data, controls)
+        info = controls.find { _1.cmsg_is?(:IP, :PKTINFO) } or return
+        name = @igmp_by_index&.[](info.ip_pktinfo[1]) or return
+        @push.call([:igmp, name, data])
       end
 
       # The proc file prints each address as a host-order word.
@@ -159,8 +212,8 @@ module PIM
           loop do
             sock.wait_readable
             @reading.synchronize do
-              data = sock.recv_nonblock(65_535, exception: false)
-              pushed(data) if data.is_a?(String)
+              got = sock.recvmsg_nonblock(65_535, 0, 512, exception: false)
+              pushed(*got) if got.is_a?(Array)
             end
           end
         rescue IOError, SystemCallError => e

@@ -138,6 +138,44 @@ class DaemonKernel_Test < Test::Unit::TestCase
     assert_nil @pushed.pop(timeout: 0.2)
   end
 
+  # An IGMP interface: the socket joins 224.0.0.22 and 224.0.0.2 there
+  # and reads IP_PKTINFO, and a packet of protocol 2 that came on it is
+  # pushed as IGMP, its interface named; on another interface it is
+  # not. A UDP socket on lo stands for the routing socket: what comes is
+  # the payload, here shaped as an IPv4 header, with lo's IP_PKTINFO.
+  def test_igmp_is_pushed_with_its_interface
+    udp = Socket.new(:INET, :DGRAM)
+    udp.bind(Socket.sockaddr_in(0, '127.0.0.1'))
+    @mroute.define_singleton_method(:socket) { udp }
+    @kernel = Kernel.new(interfaces: %w[lo], igmp: { 'lo' => '127.0.0.1' }, push: ->(x) { @pushed << x },
+                         mroute: @mroute, deliver: @deliver, cache: @cache.path)
+    @kernel.start
+    packet = [0x46, 0, 32, 0, 0, 1, 2, 0].pack('CCnnnCCn').b + IPAddr.new('10.3.0.2').hton +
+             IPAddr.new('224.0.0.22').hton + "\x94\x04\x00\x00".b + "\x22\x00".b
+    Socket.new(:INET, :DGRAM).send(packet, 0, udp.local_address)
+    assert_equal [:igmp, 'lo', packet], @pushed.pop(timeout: 2)
+    assert_equal [1].pack('i'), udp.getsockopt(:IP, :PKTINFO).data
+    assert_equal "\x94\x04\x00\x00".b, udp.getsockopt(:IP, :OPTIONS).data
+  ensure
+    udp&.close
+  end
+
+  def test_igmp_on_an_interface_without_it_is_not_pushed
+    udp = Socket.new(:INET, :DGRAM)
+    udp.bind(Socket.sockaddr_in(0, '127.0.0.1'))
+    udp.setsockopt(:IP, :PKTINFO, [1].pack('i'))
+    @mroute.define_singleton_method(:socket) { udp }
+    @kernel = Kernel.new(interfaces: %w[lo], push: ->(x) { @pushed << x }, mroute: @mroute, deliver: @deliver,
+                         cache: @cache.path)
+    @kernel.start
+    packet = [0x45, 0, 28, 0, 0, 1, 2, 0].pack('CCnnnCCn').b + IPAddr.new('10.3.0.2').hton +
+             IPAddr.new('224.0.0.22').hton + "\x22\x00".b
+    Socket.new(:INET, :DGRAM).send(packet, 0, udp.local_address)
+    assert_nil @pushed.pop(timeout: 0.3)
+  ensure
+    udp&.close
+  end
+
   # drain: every upcall the socket held is pushed by the time it
   # returns, whether it or the reader read it.
   # drain alone reads them: the reader thread is not started here.

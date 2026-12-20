@@ -21,6 +21,8 @@
 #++
 
 require 'pim/tree'
+require 'igmp'
+require 'pim/daemon/core'
 
 # Routers in one process, on a manual clock: each a Tree with one
 # Neighbors per interface, joined by LANs in memory. Every PIM message
@@ -40,6 +42,17 @@ require 'pim/tree'
 # A router's connected subnets are routes of its own. log holds, in
 # order, each message as [time, router, interface, text], to read a
 # scenario message by message.
+#
+# IGMP too (routescope docs/design/igmp.md, "Tests"): igmp puts an
+# IGMP::Router on a router's interface, host an IGMP::Host on a LAN.
+# Their messages reach the others on the LAN, encoded and parsed again;
+# each membership change reaches the router's Tree as pim4rd gives it,
+# through Core.local_membership. A packet onto a LAN counts as delivered
+# when a receiver or a host there wants it.
+#
+#   net.igmp('C', 'r')
+#   h = net.host(:r, '10.6.0.20')
+#   net.listen(h, group, :exclude, [])
 class Net
   include PIM
 
@@ -78,6 +91,8 @@ class Net
     @log = []
     @receivers = Hash.new { |h, k| h[k] = [] }
     @delivered = Hash.new { |h, k| h[k] = [] }
+    @igmp = []
+    @hosts = Hash.new { |h, k| h[k] = [] }
     @packets = 0
   end
 
@@ -124,6 +139,31 @@ class Net
     act(r, interface, r.tree.refresh(@now))
   end
 
+  # An IGMP::Router on router's interface, started; opts as Router's.
+  def igmp(router, interface, **opts)
+    r = @routers.fetch(router)
+    port = r.ports.fetch(interface)
+    ir = IGMP::Router.new(address: port.address, **opts)
+    @igmp << [port, ir]
+    igmp_act(port, ir, ir.start(@now))
+    ir
+  end
+
+  # The IGMP::Router on router's interface.
+  def igmp_router(router, interface) = @igmp.find { |p, _| p.router.name == router && p.interface == interface }&.last
+
+  # An IGMP::Host at address on lan; opts as Host's.
+  def host(lan, address, **opts)
+    h = IGMP::Host.new(address: address, random: Random.new(@random.rand(1 << 30)), **opts)
+    @hosts[lan] << h
+    h
+  end
+
+  # host's IPMulticastListen (RFC 9776 3.1), its Reports sent.
+  def listen(host, group, mode, sources)
+    host_act(host, host.listen(group, mode, sources, now: @now))
+  end
+
   # A packet from source, a host on lan, to group; answers its number.
   def send_data(lan, source, group)
     p = Packet.new(source, group, @packets += 1)
@@ -134,7 +174,7 @@ class Net
   # Runs every message, packet and timer due until time t.
   def run(t)
     loop do
-      at = [@queue.min_by { _1[0..1] }&.first, *@routers.values.flat_map { due(_1) }].compact.min
+      at = [@queue.min_by { _1[0..1] }&.first, *@routers.values.flat_map { due(_1) }, *igmp_due].compact.min
       break if at.nil? || at > t
 
       @now = at
@@ -143,6 +183,7 @@ class Net
         e[2].call
       else
         @routers.each_value { tick(_1) }
+        igmp_tick
       end
     end
     @now = t
@@ -180,6 +221,62 @@ class Net
   end
 
   private
+
+  def igmp_due = [*@igmp.map { _1[1].next_due }, *@hosts.values.flatten.map(&:next_due)].compact
+
+  def igmp_tick
+    @igmp.each { |port, ir| igmp_act(port, ir, ir.tick(@now)) if ir.next_due && ir.next_due <= @now }
+    @hosts.values.flatten.each { |h| host_act(h, h.tick(@now)) if h.next_due && h.next_due <= @now }
+  end
+
+  def lan_of(port) = @lans.find { |_, ports| ports.include?(port) }.first
+  def host_lan(host) = @hosts.find { |_, hs| hs.include?(host) }.first
+
+  # What an IGMP::Router answered: its Sends onto the LAN; a membership
+  # change to its router's Tree, which then runs.
+  def igmp_act(port, ir, actions)
+    actions.each do |a|
+      case a
+      when IGMP::Send then igmp_send(lan_of(port), port.address, a)
+      when IGMP::Group::MembershipChange
+        @log << [@now, port.router.name, port.interface, "igmp #{a}"]
+        r = port.router
+        PIM::Daemon::Core.local_membership(r.tree, port.interface, a.group, a.to)
+        act(r, port.interface, r.tree.refresh(@now))
+      end
+    end
+  end
+
+  def host_act(host, actions)
+    actions.grep(IGMP::Send).each { igmp_send(host_lan(host), host.address, _1) }
+  end
+
+  # An IGMP message on lan from src: every other IGMP router there takes
+  # it; every other host a Query or a v1 or v2 Report.
+  def igmp_send(lan, src, send)
+    bytes = send.message.encode
+    @log << [@now, src, lan, "igmp sends #{IGMP::Message.new(bytes)}"]
+    @igmp.each do |port, ir|
+      next if port.address == src || lan_of(port) != lan
+
+      later { igmp_act(port, ir, ir.receive(IGMP::Message.new(bytes), src: src, now: @now)) }
+    end
+    @hosts[lan].each do |h|
+      m = IGMP::Message.new(bytes)
+      next if h.address == src || !(m.is_a?(IGMP::Query) || m.is_a?(IGMP::Report))
+
+      later { host_act(h, h.receive(m, src: src, now: @now)) }
+    end
+  end
+
+  # Whether a host on lan wants packet: its interface record forwards
+  # the source (RFC 9776 3.2).
+  def host_wants?(lan, packet)
+    @hosts[lan].any? do |h|
+      rec = h.record(packet.group) or next false
+      rec.mode == :include ? rec.sources.include?(packet.source) : !rec.sources.include?(packet.source)
+    end
+  end
 
   def due(r)
     [*r.neighbors.values.map(&:next_due), r.tree.next_due].compact
@@ -277,7 +374,7 @@ class Net
       wants = @receivers[lan].any? do |(g, s, except)|
         g == packet.group && (s.nil? || s == packet.source) && !except.include?(packet.source)
       end
-      @delivered[lan] << packet.seq if wants
+      @delivered[lan] << packet.seq if wants || host_wants?(lan, packet)
       @lans[lan].each do |p|
         next if p.router == from
 

@@ -28,6 +28,10 @@ require 'pim/bsr'
 require 'pim/validation'
 require 'pim/kernel_mrib'
 require 'pim/producers'
+require 'igmp/codec'
+require 'igmp/query'
+require 'igmp/timers'
+require 'igmp/validation'
 
 module PIM
   module Daemon
@@ -46,6 +50,18 @@ module PIM
     #       override_interval: 2.5
     #       point_to_point: false      # an Upstream Neighbor of zero accepted
     #       secondary: [10.0.12.5]     # sent in the Address List
+    #       igmp:                      # IGMP on this interface (docs/igmp.md);
+    #         version: 3               # true for every default. 3, or 2 (RFC 9776 7.3.1)
+    #         older_hosts: true        # v1 and v2 hosts served; false for an SSM-only LAN
+    #         robustness: 2            # 8.1
+    #         query_interval: 125      # 8.2, seconds
+    #         query_response_interval: 10      # 8.3, below query_interval
+    #         last_member_query_interval: 1    # 8.8
+    #         last_member_query_count: 2       # 8.9; the robustness if not given
+    #         startup_query_interval: 31.25    # 8.6; a quarter of query_interval
+    #         startup_query_count: 2           # 8.7; the robustness
+    #         policy: rfc              # strict or lenient: IGMP::Validation's
+    #         max_groups: 0            # groups kept at most; 0 for no limit
     #   addresses: [10.255.0.1]        # this router's other addresses, a
     #                                  # loopback's, which RP(G) may name
     #   static_rps:                    # group range to RP (4.7)
@@ -55,7 +71,7 @@ module PIM
     #   candidate_rp:                  # a candidate RP (RFC 5059 3.2)
     #     { address: 10.255.0.1, groups: [224.0.0.0/4], priority: 192, holdtime: 150 }
     #   ssm: [232.0.0.0/8]             # the SSM range (4.8)
-    #   static_joins:                  # local members, until IGMP
+    #   static_joins:                  # local members, beside IGMP's
     #     - { interface: eth2, group: 232.1.1.1, source: 10.0.99.50 }
     #   spt_switch: first_packet       # or never (4.2.1)
     #   join_prune_period: 60          # t_periodic (4.11)
@@ -80,7 +96,9 @@ module PIM
                keepalive_period register_suppression_time register_probe_time assert_time
                assert_override_interval policy preferences producers].freeze
       INTERFACE = %w[address dr_priority hello_period holdtime propagation_delay override_interval point_to_point
-                     secondary].freeze
+                     secondary igmp].freeze
+      IGMP_KEYS = %w[version older_hosts robustness query_interval query_response_interval last_member_query_interval
+                     last_member_query_count startup_query_interval startup_query_count policy max_groups].freeze
       RP = %w[group rp priority].freeze
       CANDIDATE_BSR = %w[address priority hash_mask_len].freeze
       CANDIDATE_RP = %w[address groups priority holdtime].freeze
@@ -90,7 +108,7 @@ module PIM
       DEFAULT_SOCKET = '@pim4rd'
 
       Interface = Data.define(:name, :address, :dr_priority, :hello_period, :holdtime, :propagation_delay,
-                              :override_interval, :point_to_point, :secondary)
+                              :override_interval, :point_to_point, :secondary, :igmp)
 
       attr_reader :socket, :interfaces, :addresses, :static_rps, :candidate_bsr, :candidate_rp, :ssm, :static_joins,
                   :spt_switch,
@@ -196,9 +214,77 @@ module PIM
             propagation_delay: seconds(i, 'propagation_delay', Neighbors::PROPAGATION_DELAY_DEFAULT, what),
             override_interval: seconds(i, 'override_interval', Neighbors::T_OVERRIDE_DEFAULT, what),
             point_to_point: flag(i, 'point_to_point', what),
-            secondary: Array(i['secondary']).map { address(_1, "#{what} secondary") }
+            secondary: Array(i['secondary']).map { address(_1, "#{what} secondary") },
+            igmp: parse_igmp(i['igmp'], what)
           )]
         end
+      end
+
+      # An interface's IGMP: nil when off; true or a mapping when on, its
+      # values checked as IGMP::Timers and the codec's fields bound them.
+      # A Max Resp Code holds 3174.4 s at most, a QQIC 31744 s (RFC 9776
+      # 4.1.1, 4.1.7).
+      def parse_igmp(value, what)
+        return nil if value.nil? || value == false
+
+        what = "#{what} igmp"
+        m = value == true ? {} : mapping(value, what, IGMP_KEYS)
+        timers = {
+          robustness: number(m, 'robustness', IGMP::Timers::ROBUSTNESS, 1, 255, what),
+          query_interval: number(m, 'query_interval', IGMP::Timers::QUERY_INTERVAL, 1, 31_744, what),
+          query_response_interval: span(m, 'query_response_interval', IGMP::Timers::QUERY_RESPONSE_INTERVAL, what),
+          last_member_query_interval: span(m, 'last_member_query_interval', IGMP::Timers::LAST_MEMBER_QUERY_INTERVAL,
+                                           what),
+          last_member_query_count: m.key?('last_member_query_count') ? number(m, 'last_member_query_count', nil, 1, 255, what) : nil,
+          startup_query_interval: m.key?('startup_query_interval') ? span(m, 'startup_query_interval', nil, what) : nil,
+          startup_query_count: m.key?('startup_query_count') ? number(m, 'startup_query_count', nil, 1, 255, what) : nil
+        }.compact
+        begin
+          IGMP::Timers.new(**timers)
+        rescue ArgumentError => e
+          raise Error, "#{what}: #{e.message}"
+        end
+        version = number(m, 'version', 3, 2, 3, what)
+        carried(timers, version, what)
+        policy = (m['policy'] || 'rfc').to_s
+        unless IGMP::Validation::POLICIES.map(&:to_s).include?(policy)
+          raise Error, "#{what}: policy is #{IGMP::Validation::POLICIES.join(' or ')}, not #{policy.inspect}"
+        end
+
+        { version: version, older_hosts: m.key?('older_hosts') ? flag(m, 'older_hosts', what) : true,
+          policy: policy.to_sym, max_groups: number(m, 'max_groups', 0, 0, 1_000_000, what), timers: timers }
+      end
+
+      # Each time the router puts in its Queries, as the version sends it:
+      # the Max Resp Code of its General and its Specific Queries, and in
+      # v3 the QQIC. The codec refuses a time no code gives; the file is
+      # refused here, before the interface starts, and the codec stays
+      # free to build any Query a test asks of it.
+      def carried(timers, version, what)
+        qi = timers.fetch(:query_interval, IGMP::Timers::QUERY_INTERVAL)
+        if version == 3 && !IGMP::Codec.time_code(qi)
+          raise Error, "#{what}: query_interval #{qi} s: no QQIC gives it (RFC 9776 4.1.7)"
+        end
+
+        { query_response_interval: IGMP::Timers::QUERY_RESPONSE_INTERVAL,
+          last_member_query_interval: IGMP::Timers::LAST_MEMBER_QUERY_INTERVAL }.each do |key, default|
+          seconds = timers.fetch(key, default)
+          IGMP::Query.new(version: version, max_resp: seconds)
+        rescue ArgumentError => e
+          raise Error, "#{what}: #{key} #{seconds} s: #{e.message}"
+        end
+      end
+
+      # Seconds a Max Resp Code holds, to the tenth.
+      def span(h, key, default, what)
+        return default unless h.key?(key)
+
+        n = Float(h[key])
+        raise ArgumentError unless n.between?(0.1, 3174.4)
+
+        n
+      rescue ArgumentError, TypeError
+        raise Error, "#{what}: #{key} #{h[key].inspect} is not seconds from 0.1 to 3174.4"
       end
 
       def parse_rp(value)
