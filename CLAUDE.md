@@ -938,4 +938,7 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   `IP_MULTICAST_ALL` is on by default; a report ready in the same
   select as its datagrams ended its watch before reading them; and a
   request of the wrong shape raised out of the client's handler and
-  ended the receiver.
+  ended the receiver. Its second review found a fourth: a read that went
+  on until its socket was empty let a sender that never stops hold the
+  loop. Each read is now one pass of at most a full queue,
+  `SO_RCVBUF / 256 + 1` datagrams, from a measured 964 bytes each.

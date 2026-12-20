@@ -35,6 +35,13 @@ module PIM
     module Receive
       SOCKET = '/run/pim4r-flow.sock'
       MAX_MSF = '/proc/sys/net/ipv4/igmp_max_msf'
+      # A datagram's least room in a socket's queue, in bytes. Linux counts
+      # each one's truesize, the data with its sk_buff and shared info, and
+      # admits one while the queue is under SO_RCVBUF. Measured on Linux
+      # 7.0: 221 datagrams of 26 bytes filled the default 212,992, about
+      # 964 bytes each. So SO_RCVBUF / 256 + 1 is more than a full queue.
+      LEAST_TRUESIZE = 256
+
       # linux/in.h: on by default, it gives a socket bound to a group every
       # datagram to that group on any interface where anything on the node
       # joined it. Off, a socket takes those of its own memberships alone.
@@ -155,7 +162,9 @@ module PIM
         params = req.fetch('params', {})
         raise Receiver::Refused.new(:invalid, 'params is a JSON object') unless params.is_a?(Hash)
 
-        # A datagram queued for a watch counts before its report ends it.
+        # A datagram queued for a watch counts before its report ends it:
+        # one pass, as long as the queue could be, so those after the
+        # report's own arrival may wait for the loop.
         drain(receiver.handle_of(params['membership']), receiver, clock) if method == 'report'
         result = receiver.command(method, params, clock.now)
         out.puts JSON.generate(method => result.merge(params: params)) if %w[join leave].include?(method)
@@ -168,11 +177,15 @@ module PIM
         { id: id, error: e.message, code: 'internal' }
       end
 
-      # Every datagram waiting on a membership's socket.
+      # The datagrams waiting on a membership's socket, at most as many as
+      # its queue can hold. A queue is FIFO, so that pass reads every one
+      # queued when it began; a sender that never stops cannot hold the
+      # loop, whose next select serves the rest, the clients and the
+      # deadlines in turn.
       def drain(io, receiver, clock)
         return unless io
 
-        Kernel.loop do
+        capacity(io).times do
           data = io.recv_nonblock(2048, exception: false)
           break if data == :wait_readable || data.nil?
 
@@ -181,6 +194,8 @@ module PIM
       rescue IOError, SystemCallError
         nil
       end
+
+      def capacity(io) = (io.getsockopt(:SOCKET, :RCVBUF).int / LEAST_TRUESIZE) + 1
 
       def max_msf = File.read(MAX_MSF).to_i
     end

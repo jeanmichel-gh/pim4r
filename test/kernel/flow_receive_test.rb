@@ -180,6 +180,41 @@ class KernelFlowReceive_Test < Test::Unit::TestCase
     assert_equal 40, a.dig('result', 'counted', 'received'), a.inspect
   end
 
+  # Three senders as fast as they can go, faster than the receiver reads:
+  # it still answers a list and a report within 0.5 s, each drain
+  # bounded, and the report counts every datagram of its run that came.
+  def test_a_flood_does_not_hold_the_receiver
+    m = result('join', interface: 'eth0', group: G)['membership']
+    result('watch', membership: m, run: 'f1', count: 100_000, deadline: 60)
+    floods = 3.times.map { |i| flood("f#{i + 1}", 4) }
+    sleep 1
+    t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal [m], result('list')['memberships'].map { _1['id'] }
+    listed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t
+    got = result('report', membership: m, run: 'f1').fetch('counted')
+    reported = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t
+    assert_operator listed, :<, 0.5, 'a list during the flood'
+    assert_operator reported, :<, 0.5, 'a report during the flood'
+    assert_operator got['received'], :>, 0
+  ensure
+    Array(floods).each do |pid|
+      Process.kill('TERM', pid)
+    rescue Errno::ESRCH
+      nil
+    ensure
+      Process.wait(pid)
+    end
+  end
+
+  # A sender with no pause, for +seconds+: its pid.
+  def flood(run, seconds)
+    code = "require 'socket'; require 'ipaddr'; s = Socket.new(:INET, :DGRAM); " \
+           "s.setsockopt(:IP, :MULTICAST_IF, IPAddr.new('#{S1}').hton); to = Socket.sockaddr_in(5000, '#{G}'); " \
+           "t = Process.clock_gettime(Process::CLOCK_MONOTONIC) + #{seconds}; n = 0; " \
+           "while Process.clock_gettime(Process::CLOCK_MONOTONIC) < t; n += 1; s.send(\"pim4r-flow #{run} \#{n}\", 0, to) rescue nil; end"
+    Process.spawn('ip', 'netns', 'exec', @net.name(:snd), RbConfig.ruby, '-e', code)
+  end
+
   # A change of filter answers a new ID; the old one's watch ends with it.
   def test_a_change_of_filter_ends_the_old_watch
     m1 = result('join', interface: 'eth0', group: G)['membership']

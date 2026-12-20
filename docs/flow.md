@@ -118,7 +118,17 @@ with `internal`. No request ends the receiver or loses what it holds.
 - **A report** first reads every datagram already queued on its
   membership's socket, then ends its watch. So a datagram that came
   before the report counts, even when the report and the datagram are
-  ready at once. It answers `counted`, with `received`,
+  ready at once. That read is one pass of at most as many datagrams as
+  the queue can hold (below), so a sender that never stops cannot hold
+  the report, and the report is never a part of what was queued.
+- **Every read of a socket is bounded the same way**: at most
+  `SO_RCVBUF / 256 + 1` datagrams a pass, then the loop's next select.
+  Linux admits a datagram while its queue is under `SO_RCVBUF`, counting
+  each one's truesize. Measured on Linux 7.0: 221 datagrams of 26 bytes
+  filled the default 212,992 bytes, about 964 each. So a pass is more
+  than a full queue, 833 at the default, and a queue is FIFO: one pass
+  reads every datagram queued when it began. Under a flood the loop
+  goes on serving its clients, its other sockets and its deadlines. It answers `counted`, with `received`,
   `lost`, `duplicates`, `out_of_range`, `first_at` and `last_at`
   (seconds from the watch), `run` and `count`. Or it answers
   `unavailable`, with why: it was never watched, its deadline passed,
@@ -187,7 +197,9 @@ is sent. pim4r-flow refuses:
   addresses. A watched run counted exactly; a membership on `eth1`
   counting nothing of a flow on `eth0`, the same group and port joined
   on both; a report counting the datagrams queued while the receiver
-  was stopped, the report ready in the same select; an include filter taking its source alone, and an
+  was stopped, the report ready in the same select; three senders with
+  no pause, a `list` and a report each answered within 0.5 s (measured
+  with the bound: 1 to 4 ms and 43 to 46 ms; without it, 1.35 to 3.1 s); an include filter taking its source alone, and an
   exclude filter blocking one, through the kernel; a change of filter
   ending the old watch; an idle receiver not woken in 3 s; TERM ending
   it and removing its socket.
@@ -203,4 +215,5 @@ sending interface. For `receive`: one bitmap instead of two, no watch
 limit, no source limit, the old socket closed before the new one
 opens, a report that does not end its watch, a 0.2 s poll in its
 select, an include filter joined as an exclude, `IP_MULTICAST_ALL`
-left on, and a report that does not read its queue first.
+left on, a report that does not read its queue first, and a read that
+goes on until its socket is empty.
