@@ -27,12 +27,19 @@ require 'tmpdir'
 require_relative '../support/netns'
 
 # pim4r-flow receive between namespaces (pim/flow/receive.rb; routescope
-# docs/design/igmp-views.md, "One receiver per node"). One segment, a
-# bridge, a sender with two addresses and a host with the receiver:
+# docs/design/igmp-views.md, "One receiver per node"). Two segments, two
+# bridges, a sender on each, and a host with the receiver on both:
 #
-#   snd --sb--+-- br --+--b1-- one      pim4r-flow receive
-#   10.7.0.1 (S1), 10.7.0.4 (S2)        10.7.0.2
+#   snd --sb--+-- br0 --+--b1-- eth0 one      pim4r-flow receive
+#   10.7.0.1 (S1), 10.7.0.4 (S2)  10.7.0.2
+#   snd2 --sc--+-- br1 --+--b2-- eth1 one
+#   10.8.0.1                       10.8.0.2
 #
+# - a membership counts its own interface's datagrams: one on eth1 gets
+#   nothing of a flow sent on eth0, though both joined the same group
+#   and port (Linux's IP_MULTICAST_ALL, off);
+# - a report counts the datagrams already queued for its watch, when the
+#   report and the datagrams are ready in the same select;
 # - a watched run is counted, exactly, through the kernel's sockets;
 # - an include filter takes S1's flow and not S2's, and an exclude
 #   filter that blocks S2 the same: the kernel filters, not the receiver;
@@ -52,14 +59,17 @@ class KernelFlowReceive_Test < Test::Unit::TestCase
       omit(why)
     end
     @net = Netns.new('fr')
-    %i[snd one br].each { @net.add(_1) }
-    @net.run(:br, 'ip link add br0 type bridge mcast_snooping 0')
-    @net.run(:br, 'ip link set br0 up')
-    { snd: ['sb', S1], one: ['b1', '10.7.0.2'] }.each do |ns, (port, address)|
-      system("ip link add eth0 netns #{@net.name(ns)} type veth peer name #{port} netns #{@net.name(:br)}") or raise 'veth'
-      @net.run(ns, "ip addr add #{address}/24 dev eth0")
-      @net.run(ns, 'ip link set eth0 up')
-      @net.run(:br, "ip link set #{port} master br0")
+    %i[snd snd2 one br].each { @net.add(_1) }
+    %w[br0 br1].each do |br|
+      @net.run(:br, "ip link add #{br} type bridge mcast_snooping 0")
+      @net.run(:br, "ip link set #{br} up")
+    end
+    [[:snd, 'eth0', 'sb', 'br0', S1], [:one, 'eth0', 'b1', 'br0', '10.7.0.2'],
+     [:snd2, 'eth0', 'sc', 'br1', '10.8.0.1'], [:one, 'eth1', 'b2', 'br1', '10.8.0.2']].each do |ns, ifname, port, br, address|
+      system("ip link add #{ifname} netns #{@net.name(ns)} type veth peer name #{port} netns #{@net.name(:br)}") or raise 'veth'
+      @net.run(ns, "ip addr add #{address}/24 dev #{ifname}")
+      @net.run(ns, "ip link set #{ifname} up")
+      @net.run(:br, "ip link set #{port} master #{br}")
       @net.run(:br, "ip link set #{port} up")
     end
     @net.run(:snd, "ip addr add #{S2}/24 dev eth0")
@@ -138,6 +148,36 @@ class KernelFlowReceive_Test < Test::Unit::TestCase
     send_flow(S2, 'b2', 10)
     assert_equal 10, report(m, 'b1').dig('counted', 'received'), 'from S1'
     assert_equal 0, report(m, 'b2').dig('counted', 'received'), 'from S2, blocked'
+  end
+
+  # Both interfaces joined to G on one port: a flow on eth0 reaches the
+  # membership on eth0 alone.
+  def test_a_membership_counts_its_own_interface
+    m0 = result('join', interface: 'eth0', group: G)['membership']
+    m1 = result('join', interface: 'eth1', group: G)['membership']
+    result('watch', membership: m0, run: 'e0', count: 10, deadline: 30)
+    result('watch', membership: m1, run: 'e0', count: 10, deadline: 30)
+    send_flow(S1, 'e0', 10)
+    assert_equal 10, report(m0, 'e0').dig('counted', 'received'), 'on eth0, where it was sent'
+    assert_equal 0, report(m1, 'e0').dig('counted', 'received'), 'on eth1, where nothing was sent'
+    assert_equal 0, result('list')['unwatched'], 'nor counted as another run on eth1'
+  end
+
+  # The receiver stopped while the flow is queued and the report written:
+  # both are ready in its next select, and the report counts the queue.
+  def test_a_report_counts_what_is_already_queued
+    m = result('join', interface: 'eth0', group: G)['membership']
+    result('watch', membership: m, run: 'a1f', count: 40, deadline: 30)
+    Process.kill('STOP', receiver_pid)
+    begin
+      send_flow(S1, 'a1f', 40)
+      sleep 0.3
+      @client.puts JSON.generate(id: 7, method: 'report', params: { membership: m.to_s, run: 'a1f' })
+    ensure
+      Process.kill('CONT', receiver_pid)
+    end
+    a = JSON.parse(@client.gets)
+    assert_equal 40, a.dig('result', 'counted', 'received'), a.inspect
   end
 
   # A change of filter answers a new ID; the old one's watch ends with it.

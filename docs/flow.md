@@ -76,7 +76,11 @@ the same connection, in pim4rd's shape:
 ```
 
 A refusal has a `code`: `invalid`, `limit` or `not_found`. Nothing
-changes on a refusal.
+changes on a refusal. A request of the wrong shape (not an object, a
+`method` that is no string, `params` that are no object, an
+`interface` that is no string, `sources` that are no list) is
+`invalid`. Anything else that goes wrong in one command is answered
+with `internal`. No request ends the receiver or loses what it holds.
 
 | Method | Params | Answer |
 | --- | --- | --- |
@@ -89,7 +93,11 @@ changes on a refusal.
 
 - **A membership** is one socket on one interface and group. The
   socket is bound to the group's address, so it takes that group's
-  datagrams alone. `exclude` joins the group and blocks each source
+  datagrams alone. Linux's `IP_MULTICAST_ALL` is off on it: on, a
+  socket bound to a group takes that group's datagrams on every
+  interface where anything on the node joined it. Off, it takes those
+  of its own membership alone, so a membership on `eth1` counts nothing
+  of a flow sent on `eth0`. `exclude` joins the group and blocks each source
   given (RFC 3678's `IP_BLOCK_SOURCE`). `include` joins each source
   given (`IP_ADD_SOURCE_MEMBERSHIP`), and needs one: an empty include
   is a leave. The kernel filters, not the receiver, and it sends the
@@ -107,7 +115,10 @@ changes on a refusal.
   to `out_of_range`. A datagram of a run not watched is added to
   `unwatched` alone. A `watch` sent again answers `already: true`, so a
   watch whose reply was lost can be sent again.
-- **A report** ends its watch. It answers `counted`, with `received`,
+- **A report** first reads every datagram already queued on its
+  membership's socket, then ends its watch. So a datagram that came
+  before the report counts, even when the report and the datagram are
+  ready at once. It answers `counted`, with `received`,
   `lost`, `duplicates`, `out_of_range`, `first_at` and `last_at`
   (seconds from the watch), `run` and `count`. Or it answers
   `unavailable`, with why: it was never watched, its deadline passed,
@@ -160,7 +171,9 @@ is sent. pim4r-flow refuses:
 ## Tests
 
 - `test/unit/flow_test.rb`: the datagram's form, and each refusal.
-- `test/unit/flow_receiver_test.rb`: the receiver on fake sockets. A
+- `test/unit/flow_receiver_test.rb`: the receiver on fake sockets.
+  Requests of the wrong shape, each `invalid`, its membership and watch
+  kept; an unexpected error answered `internal`. A
   join and its refusals; a change of filter opened before the old one
   is closed; a failed open changing nothing; the 65th membership and
   the 11th source refused; a watched run counted exactly, a late copy
@@ -170,8 +183,11 @@ is sent. pim4r-flow refuses:
   rolled back leaving room; a leave or a change of filter ending its
   watches; the empty exit.
 - `test/kernel/flow_receive_test.rb`, as root: `receive` in a
-  namespace on a bridge, with a sender of two addresses. A watched run
-  counted exactly; an include filter taking its source alone, and an
+  namespace on two bridges, a sender on each, the first with two
+  addresses. A watched run counted exactly; a membership on `eth1`
+  counting nothing of a flow on `eth0`, the same group and port joined
+  on both; a report counting the datagrams queued while the receiver
+  was stopped, the report ready in the same select; an include filter taking its source alone, and an
   exclude filter blocking one, through the kernel; a change of filter
   ending the old watch; an idle receiver not woken in 3 s; TERM ending
   it and removing its socket.
@@ -186,4 +202,5 @@ the group, the run's filter, the TERM handler, `--idle`, and the
 sending interface. For `receive`: one bitmap instead of two, no watch
 limit, no source limit, the old socket closed before the new one
 opens, a report that does not end its watch, a 0.2 s poll in its
-select, and an include filter joined as an exclude.
+select, an include filter joined as an exclude, `IP_MULTICAST_ALL`
+left on, and a report that does not read its queue first.

@@ -35,6 +35,10 @@ module PIM
     module Receive
       SOCKET = '/run/pim4r-flow.sock'
       MAX_MSF = '/proc/sys/net/ipv4/igmp_max_msf'
+      # linux/in.h: on by default, it gives a socket bound to a group every
+      # datagram to that group on any interface where anything on the node
+      # joined it. Off, a socket takes those of its own memberships alone.
+      IP_MULTICAST_ALL = 49
 
       # The memberships' sockets, on the node's interfaces.
       class Sockets
@@ -42,6 +46,7 @@ module PIM
           index = Flow.ifindex(interface) or raise Errno::ENODEV, interface
           s = Socket.new(:INET, :DGRAM)
           s.setsockopt(:SOCKET, :REUSEADDR, true)
+          s.setsockopt(Socket::IPPROTO_IP, IP_MULTICAST_ALL, [0].pack('i'))
           # Bound to the group, so it takes datagrams to that group alone.
           s.bind(Socket.sockaddr_in(port, group))
           if mode == 'include'
@@ -137,22 +142,36 @@ module PIM
       end
 
       # {"id":1,"method":"join","params":{...}} -> {"id":1,"result":{...}},
-      # or {"id":1,"error":"...","code":"limit"}.
+      # or {"id":1,"error":"...","code":"limit"}. No request, however
+      # shaped, ends the receiver: what it holds is kept.
       def answer(line, receiver, out, clock)
         req = JSON.parse(line)
         raise Receiver::Refused.new(:invalid, 'a request is a JSON object') unless req.is_a?(Hash)
 
-        result = receiver.command(req['method'].to_s, req['params'], clock.now)
-        out.puts JSON.generate(req['method'] => result.merge(params: req['params'])) if %w[join leave].include?(req['method'])
-        { id: req['id'], result: result }
+        id = req['id']
+        method = req['method']
+        raise Receiver::Refused.new(:invalid, 'method is a string') unless method.is_a?(String)
+
+        params = req.fetch('params', {})
+        raise Receiver::Refused.new(:invalid, 'params is a JSON object') unless params.is_a?(Hash)
+
+        # A datagram queued for a watch counts before its report ends it.
+        drain(receiver.handle_of(params['membership']), receiver, clock) if method == 'report'
+        result = receiver.command(method, params, clock.now)
+        out.puts JSON.generate(method => result.merge(params: params)) if %w[join leave].include?(method)
+        { id: id, result: result }
       rescue JSON::ParserError
         { id: nil, error: 'a request is one JSON object a line', code: 'invalid' }
       rescue Receiver::Refused => e
-        { id: req['id'], error: e.message, code: e.code.to_s }
+        { id: id, error: e.message, code: e.code.to_s }
+      rescue StandardError => e
+        { id: id, error: e.message, code: 'internal' }
       end
 
       # Every datagram waiting on a membership's socket.
       def drain(io, receiver, clock)
+        return unless io
+
         Kernel.loop do
           data = io.recv_nonblock(2048, exception: false)
           break if data == :wait_readable || data.nil?

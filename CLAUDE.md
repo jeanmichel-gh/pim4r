@@ -932,4 +932,10 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   behind a Unix socket, 64 memberships, source filters to the kernel's
   `igmp_max_msf`, 16 watched runs counted exactly by two bitmaps, and
   no wakeup when idle. Measured: 19.6 MB resident idle, 21.0 MB at its
-  limits. IGMP in `pim4r capture` is the second part.
+  limits. IGMP in `pim4r capture` is the second part. The review of
+  #46 found three bugs, each fixed with a test that failed first: a
+  membership took the datagrams of another interface's, as Linux's
+  `IP_MULTICAST_ALL` is on by default; a report ready in the same
+  select as its datagrams ended its watch before reading them; and a
+  request of the wrong shape raised out of the client's handler and
+  ended the receiver.

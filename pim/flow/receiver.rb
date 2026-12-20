@@ -134,7 +134,10 @@ module PIM
       # One command, a method and its params: its answer, a Hash, or
       # Refused.
       def command(method, params, now)
-        params = (params || {}).transform_keys(&:to_s)
+        params ||= {}
+        raise Refused.new(:invalid, 'params is a JSON object') unless params.is_a?(Hash)
+
+        params = params.transform_keys(&:to_s)
         case method
         when 'join' then join(params, now)
         when 'leave' then leave(params, now)
@@ -172,6 +175,14 @@ module PIM
 
       def handles = @memberships.values.map(&:handle)
 
+      # The socket of membership +id+, or nil.
+      def handle_of(id)
+        n = Integer(id, exception: false) or return nil
+        @memberships.values.find { _1.id == n }&.handle
+      rescue TypeError
+        nil
+      end
+
       # Closes every socket, for the program's end.
       def close_all
         @memberships.each_value { @sockets.close(_1.handle) }
@@ -183,12 +194,15 @@ module PIM
 
       def join(p, now)
         interface = p['interface'] or raise Refused.new(:invalid, 'join needs an interface')
+        interface = string(interface, 'interface')
         group = multicast(p['group'])
         port = Integer(p.fetch('port', PORT)) rescue raise(Refused.new(:invalid, "port #{p['port'].inspect} is no port")) # rubocop:disable Style/RescueModifier
         raise Refused.new(:invalid, "port #{port} is out of 1..65535") unless port.between?(1, 65_535)
 
         mode = p.fetch('mode', 'exclude').to_s
         raise Refused.new(:invalid, "mode #{mode.inspect} is neither include nor exclude") unless %w[include exclude].include?(mode)
+
+        raise Refused.new(:invalid, 'sources is a list') unless p['sources'].nil? || p['sources'].is_a?(Array)
 
         sources = Array(p['sources']).map { unicast(_1) }.uniq.sort_by { IPAddr.new(_1).to_i }
         raise Refused.new(:invalid, 'include needs at least one source: an empty include is a leave') if mode == 'include' && sources.empty?
@@ -216,8 +230,9 @@ module PIM
       end
 
       def leave(p, now)
+        interface = string(p['interface'], 'interface')
         group = multicast(p['group'])
-        m = @memberships.delete([p['interface'], group])
+        m = @memberships.delete([interface, group])
         return { left: nil } unless m
 
         gone(m, 'it was left')
@@ -306,6 +321,12 @@ module PIM
         @ended.delete(key)
         @ended[key] = why
         @ended.delete(@ended.keys.first) while @ended.size > ENDED
+      end
+
+      def string(value, name)
+        raise Refused.new(:invalid, "#{name} is a string") unless value.is_a?(String)
+
+        value
       end
 
       def multicast(address)

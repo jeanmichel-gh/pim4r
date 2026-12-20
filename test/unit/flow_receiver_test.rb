@@ -22,6 +22,9 @@
 require 'test/unit'
 require 'pim/flow'
 require 'pim/flow/receiver'
+require 'pim/flow/receive'
+require 'pim/runtime/clock'
+require 'stringio'
 
 # The node's receiver (pim/flow/receiver.rb; routescope
 # docs/design/igmp-views.md, "One receiver per node" and "Delivery to a
@@ -273,6 +276,43 @@ class FlowReceiver_Test < Test::Unit::TestCase
     cmd('leave', { interface: 'eth0', group: '239.1.1.1' }, now: 100.0)
     assert_false @r.done?(159.9)
     assert_true @r.done?(160.0)
+  end
+
+  # A request of the wrong shape is refused, and the receiver keeps what
+  # it holds: one bad line never ends it.
+  def test_a_request_of_the_wrong_shape_is_refused_and_nothing_is_lost
+    join
+    cmd('watch', { membership: 1, run: 'a1', count: 5, deadline: 60 })
+    clock = PIM::Runtime::ManualClock.new
+    out = StringIO.new
+    {
+      '[1, 2]' => /a request is a JSON object/,
+      '"join"' => /a request is a JSON object/,
+      'null' => /a request is a JSON object/,
+      '{"id":1,"method":"join","params":[1]}' => /params is a JSON object/,
+      '{"id":1,"method":"join","params":"eth0"}' => /params is a JSON object/,
+      '{"id":1,"method":["list"]}' => /method is a string/,
+      '{"id":1,"method":"join","params":{"interface":5,"group":"239.1.1.2"}}' => /interface is a string/,
+      '{"id":1,"method":"join","params":{"interface":"eth0","group":"239.1.1.2","sources":"10.0.0.1"}}' => /sources is a list/,
+      '{"id":1,"method":"leave","params":{"interface":["eth0"],"group":"239.1.1.1"}}' => /interface is a string/,
+      'not json' => /one JSON object a line/
+    }.each do |line, why|
+      a = PIM::Flow::Receive.answer(line, @r, out, clock)
+      assert_equal 'invalid', a[:code], line
+      assert_match why, a[:error], line
+    end
+    assert_equal [1], cmd('list')[:memberships].map { _1[:id] }, 'its membership is still held'
+    assert_equal 1, cmd('list')[:watches].size, 'and its watch'
+  end
+
+  # Anything else that goes wrong in one command is answered, and the
+  # receiver goes on.
+  def test_an_unexpected_error_is_answered_and_the_receiver_goes_on
+    join
+    broken = Object.new
+    def broken.command(*) = raise(NoMethodError, 'something broke')
+    a = PIM::Flow::Receive.answer('{"id":3,"method":"list"}', broken, StringIO.new, PIM::Runtime::ManualClock.new)
+    assert_equal({ id: 3, error: 'something broke', code: 'internal' }, a)
   end
 
   def test_a_bitmap_costs_its_count_in_bits
