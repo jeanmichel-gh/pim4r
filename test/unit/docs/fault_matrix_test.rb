@@ -152,6 +152,8 @@ class FaultMatrixDoc_Test < Test::Unit::TestCase
     assert_equal 'aux_data; state changed; not the state expected',
                  FaultMatrix::Igmp.outcome(findings: ['aux_data'], dropped: false, changed: true, as_expected: false)
     assert_nil FaultMatrix::Igmp.agrees?(e[:query_source_count], 'bad_length; state changed'), 'record'
+    assert_false FaultMatrix::Igmp.agrees?(e[:query_source_count], 'bad_length; state changed; not the state expected'),
+                 'record, and the state the test expects not left'
     assert_nil FaultMatrix::Igmp.agrees?(e[:general_query_not_all_systems], "a host's"), "a host's"
     assert_nil FaultMatrix::Igmp.agrees?(e[:bad_checksum], nil)
   end

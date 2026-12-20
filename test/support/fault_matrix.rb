@@ -225,10 +225,12 @@ module FaultMatrix
 
     # Does +out+ do what the RFC expects of entry +e+? nil when the RFC
     # says nothing, the entry is a host's, or the cell was not measured.
+    # An entry whose state the test expects and did not get differs,
+    # whatever the RFC says of its action: :record ones included.
     def agrees?(e, out)
-      return nil if out.nil? || out.start_with?('not run', 'not measured', "a host's") || !WORDS.key?(e[:action])
-
+      return nil if out.nil? || out.start_with?('not run', 'not measured', "a host's")
       return false if out.include?(NOT_EXPECTED)
+      return nil unless WORDS.key?(e[:action])
 
       found = out.match?(/\A([a-z_]+, )*#{e[:finding]}(, [a-z_]+)*(, dropped)?;/)
       dropped = out.include?(', dropped;')
