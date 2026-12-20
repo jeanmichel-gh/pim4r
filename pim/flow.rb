@@ -42,6 +42,9 @@ module PIM
   #           {"sent": {"count":, "seconds":}}
   #   listen: {"listen": {"group":, "port":, "interface":, "run":}}   once joined: the ready line
   #           {"got": {"seqs":, "count":, "duplicates":, "first_at":, "last_at":}}
+  #   receive: {"receive": {"socket":, "pid":}}, then a line per join and
+  #           leave, and {"exit": "empty"|"signal"}; its commands come on
+  #           its Unix socket (pim/flow/receive.rb)
   #   either: {"error": "..."}, and the exit status is 1
   #
   # A datagram carries "pim4r-flow RUN SEQ". A listener given --run
@@ -73,7 +76,10 @@ module PIM
 
         send_flow(argv.drop(1), out, pause)
       when 'listen' then listen(argv.drop(1), out)
-      else raise ArgumentError, 'usage: pim4r-flow send|listen -g GROUP ...; -h for each'
+      when 'receive'
+        require 'pim/flow/receive'
+        Receive.run(argv.drop(1), out, @clock)
+      else raise ArgumentError, 'usage: pim4r-flow send|listen -g GROUP ...|receive; -h for each'
       end
       0
     rescue ArgumentError, OptionParser::ParseError, SystemCallError => e

@@ -29,7 +29,8 @@ require 'pim/flow'
 
 if ARGV.empty? || %w[-h --help].include?(ARGV.first)
   puts "usage: pim4r-flow send -g GROUP [-i IFACE] [-s ADDRESS] [-c N] [--interval S] [-p PORT] [--ttl N] [--run ID]\n" \
-       '       pim4r-flow listen -g GROUP -i IFACE [-p PORT] [--seconds S] [--idle S] [--run ID]'
+       "       pim4r-flow listen -g GROUP -i IFACE [-p PORT] [--seconds S] [--idle S] [--run ID]\n" \
+       '       pim4r-flow receive [--socket PATH] [--empty-exit S]'
   exit(ARGV.empty? ? 1 : 0)
 end
 exit PIM::Flow.run(ARGV, pause: ->(seconds) { sleep seconds })

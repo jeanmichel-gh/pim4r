@@ -188,6 +188,9 @@ pim/sim/            pim4r-sim (docs/sim.md): injector.rb, the neighbor and
                     igmp_io.rb, IGMP's AF_PACKET socket; http.rb, the API;
                     config.rb, its file; server.rb, the program
 pim/flow.rb         pim4r-flow (docs/flow.md): send and listen, JSON lines
+pim/flow/receiver.rb, receive.rb
+                    pim4r-flow receive: a node's receiver, its memberships and
+                    watched runs, behind a Unix socket (routescope igmp-views.md)
 pim/capture.rb      pim4r capture (docs/capture.md): its options, tcpdump,
                     one JSON line per frame; not loaded by pim4r.rb
 pim/capture/        field.rb, a field's shape; pcap.rb, the pcap reader;
@@ -493,7 +496,11 @@ sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/mrib_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/deliver_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/forwarding_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/capture_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/flow_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/flow_receive_test.rb
 ```
+
+CI runs every file in `test/kernel/`.
 
 `forwarding_test.rb` needs `ethtool` and `tc`'s netem;
 `capture_test.rb` needs tcpdump.
@@ -813,7 +820,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   2026-12-16, routescope #618). Its first two answers are here:
   `pim4r-sim` answers `GET /api/info` in `api.info`'s shape, and
   `pim4r-flow` sends a multicast flow or counts it per receiver
-  (`docs/flow.md`), for routescope's delivery step.
+  (`docs/flow.md`), for routescope's delivery step. Its `receive` holds
+  a node's group memberships and counts the runs routescope watches on
+  them, for IGMP's views (routescope `docs/design/igmp-views.md`).
 - 2026-12-19: #33 merged into `develop-pim4r`, then `develop-pim4r`
   into `master` again as d0ad4d2 (#34), routescope's pin since its
   #644. Rule 8's rebase replayed only #33's commits, to the same tree,
@@ -917,3 +926,10 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   8.4; 260 s is a host's Older Version Querier Present Interval and a
   router's Older Host Present Interval. Found on the review of
   routescope #648.
+- 2026-12-20: IGMP's step 5, routescope's views, is routescope
+  `docs/design/igmp-views.md`, approved that day (#649). Its first
+  pim4r part, `pim4r-flow receive`, opened as #46: a node's receiver
+  behind a Unix socket, 64 memberships, source filters to the kernel's
+  `igmp_max_msf`, 16 watched runs counted exactly by two bitmaps, and
+  no wakeup when idle. Measured: 19.6 MB resident idle, 21.0 MB at its
+  limits. IGMP in `pim4r capture` is the second part.
