@@ -61,7 +61,8 @@ neighbor, or a script already running.
 | `POST /api/igmp/join` | hosts join or leave a group |
 | `POST /api/igmp/send` | one IGMP packet, from a hash or as octets |
 | `POST /api/igmp/fault` | one IGMP catalog entry |
-| `GET /api/igmp/hosts` | each host's groups and mode, and the IGMP sent and received |
+| `POST /api/igmp/behave` | an IGMP behaviour starts, or stops |
+| `GET /api/igmp/hosts` | each host's groups and mode, the behaviours running, and the IGMP sent and received |
 | `GET /api/status` | the neighbor: its DR, neighbors, BSR state, RPs, kept Joins and Registers |
 | `GET /api/sent` | what it sent, by message, with the sends and faults counted |
 | `GET /api/received` | what it received, by message, the Register-Stops, the last 100 |
@@ -173,7 +174,9 @@ first error is logged. `igmp/join` joins its hosts one by one, in
 their order, each one's Reports sent before the next joins. A v3
 Report is not given to them, since a host takes none (RFC 9776 7.2.2).
 A packet of `igmp/send` or `igmp/fault` is for the routers: the hosts
-here do not hear it.
+here do not hear it. A router script of `igmp/behave` is heard as a
+router is: the hosts here hear its Queries and answer them, and it
+hears their Reports and Leaves and what the wire brings.
 
 ### igmp/hosts
 
@@ -211,11 +214,42 @@ peer. The packet is the entry's whole, its source and destination
 included: `zero_source` comes from 0.0.0.0. The answer is what the
 receiver must do, and whether the entry is for a router or a host.
 
+### igmp/behave
+
+`name`, one of `IGMP::Behaviour`'s ten (`docs/igmp.md`, "Behaviours"),
+with the keys the catalog's `igmp_behaviours` gives for it: those it
+`needs` and those it `takes`.
+
+- A host script runs on the hosts here, `hosts` picking them, every
+  host by default: `silent_leave` (`group`) forgets the group without a
+  word; `old_host` and `old_v1_host` speak v2 or v1; `ssm_v2` (`group`
+  in 232.0.0.0/8) sends a v2 Report for it; `churn` changes groups
+  fast: `changes` (100) joins or leaves of `count` (10) groups from
+  239.100.0.1, `period` (0.1 s) apart.
+- `crowd` makes `count` (1000) hosts from `address` on `interface`,
+  each joined to `group`, as `igmp/hosts` and `igmp/join` would.
+- A router script is a router at `address` on `interface`, which must
+  not be a host here: `lower_querier` queries in v3, `old_querier` in
+  v2, `slow_querier` with a QRV of 3 and a QQI of 60 s. `query_storm`
+  sends a Group-and-Source-Specific Query for `group` and `sources`
+  every `period` (1 s), with the S flag if `suppress`.
+
+The answer is what the script does, what the RFCs expect of the router
+under test, and the sections. One of each name runs at a time; a second
+is 409. `stop: true` with the name ends it: a router stops, an older
+host speaks v3 again, `ssm_v2`'s hosts forget its group. `silent_leave`
+and `crowd` are done once started, `churn` after its last change; the
+others run until stopped, or until `/api/stop` with `igmp`. Each start,
+stop and end is an event of kind `igmp`, as is what a router script's
+router says (its election, a version warning).
+
 ### GET /api/igmp/hosts
 
 Each host: its address, interface, compatibility mode (1, 2 or 3) and
-its groups with their mode and sources; then what was sent and received,
-by kind. A host's change of mode is an event of kind `igmp`.
+its groups with their mode and sources; the behaviours running, a
+router script's with whether it is querier and its groups; then what
+was sent and received, by kind. A host's change of mode is an event of
+kind `igmp`.
 
 ## Its tests
 
@@ -231,9 +265,15 @@ by kind. A host's change of mode is an event of kind `igmp`.
   other hosts' and one not sent suppressing nothing nor stopping the
   others due with it, the packets sent as given, the catalog's entries, the
   stop, a stop whose sends fail, and each refusal, with the socket
-  faked and the clock manual.
+  faked and the clock manual; each kind of behaviour, its catalog row,
+  a router script heard by the hosts and hearing them, and its
+  refusals.
 - `test/kernel/sim_test.rb`: the program against `exe/pim4rd` over real
   sockets, each in a network namespace, driven over HTTP. Root.
+- `test/kernel/sim_igmp_test.rb`: the IGMP hosts, packets and faults
+  against `exe/pim4rd`, and three behaviours: `lower_querier` takes the
+  querier's role from it, `old_host` puts its group in v2 mode, and it
+  ignores `ssm_v2`'s Report. Root.
 - `test/kernel/sim_igmp_test.rb`: the IGMP hosts against `pim4rd` the
   same way: two hosts join, one leaves and the other answers pim4rd's
   Group-Specific Query, so the group stays, then it goes 2 s after the

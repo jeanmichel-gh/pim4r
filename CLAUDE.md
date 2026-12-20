@@ -208,7 +208,9 @@ igmp/               IGMP (routescope docs/design/igmp.md), knowing nothing of
                     interface's Querier and Groups; host.rb, a host's
                     side, section 5 and 7.2; send.rb, IGMP::Send;
                     fault.rb, IGMP::Fault, the catalog of crafted
-                    packets (docs/igmp.md, "The fault catalog")
+                    packets (docs/igmp.md, "The fault catalog");
+                    behaviour.rb, IGMP::Behaviour, hosts and routers
+                    that misbehave over time (docs/igmp.md, "Behaviours")
 exe/                the programs: pim4rd, pim4r-cli, pim4r-sim, pim4r (capture),
                     pim4r-flow
 Dockerfile          the images routescope builds: pim4r (pim4rd, pim4r-cli,
@@ -220,7 +222,10 @@ test/unit/docs/     tests that hold docs/ to the code
 test/functional/    the functional tier: programs in one process;
                     section_three_test.rb, RFC 7761 section 3 on Net;
                     bsr_election_test.rb, a BSR election on CoreNet;
-                    property_test.rb, the property on random topologies
+                    property_test.rb, the property on random topologies;
+                    igmp_lan_test.rb, IGMP's routers and hosts on a LAN;
+                    igmp_behaviour_test.rb, each IGMP::Behaviour against
+                    an IGMP::Router
 test/interop/       the interop tier: against FRR's pimd, root. lab.rb
                     runs FRR natively or from its image; hello_peer.rb
                     is our side, Neighbors and Tree on a raw socket;
@@ -596,7 +601,7 @@ joins.
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
 | `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
-| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour` and the functional tier |
+| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the functional tier with `PIM::Tree` (the querier, the DR and the assert winner as three routers) and the property with losses |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -881,3 +886,15 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   lowered timer is still there when read; and a teardown that cleans up
   after a sim that exited. `test/matrix/fault_matrix_test.rb`, PIM's,
   has the same teardown, not changed here.
+- 2026-12-20: 4c merged as afbdeea. IGMP's 4d, opened as #42:
+  `IGMP::Behaviour`, the ten behaviours of routescope
+  `docs/design/igmp.md`'s table (`docs/igmp.md`, "Behaviours"), and
+  `POST /api/igmp/behave` in `pim4r-sim` (`docs/sim.md`). `IGMP::Host`
+  gained `version:`, `speak` and `forget`, for an older host and a
+  silent leave. A router script is an `IGMP::Router` of its own, which
+  the sim's hosts hear and which hears them. Each behaviour runs against
+  an `IGMP::Router` in `test/functional/igmp_behaviour_test.rb`, three
+  against `pim4rd` in namespaces. A router script's router also records
+  the link-local groups the kernel of `pim4rd`'s namespace reports.
+  The design's functional cases with `PIM::Tree`, and the property with
+  losses, are left for 4e.

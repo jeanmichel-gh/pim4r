@@ -35,10 +35,14 @@ module PIM
     # What the hosts hear comes in as the Runner's :igmp job, through
     # receive_igmp; what they send goes out as Out actions, which the
     # Injector's Sockets hand to the interface's IgmpIo.
+    #
+    # Behaviours (IGMP::Behaviour) run on the hosts here, or as a router
+    # of their own at an address on an interface: that router hears the
+    # wire and the hosts here, and they hear it.
     module Igmp
-      # An IPv4 packet, its header as it is, out of interface. heard: a
-      # host's v1 or v2 Report, which the other hosts on interface hear
-      # once the socket has sent it (igmp_sent).
+      # An IPv4 packet, its header as it is, out of interface. heard: the
+      # message of a host or a router script, which the others on
+      # interface hear once the socket has sent it (igmp_sent).
       Out = Data.define(:interface, :packet, :heard) do
         def initialize(interface:, packet:, heard: nil) = super
       end
@@ -48,8 +52,25 @@ module PIM
         'igmp_hosts' => %w[interface address count],
         'igmp_join' => %w[group sources exclude leave hosts],
         'igmp_send' => %w[interface message octets from to ttl router_alert],
-        'igmp_fault' => %w[case interface from]
+        'igmp_fault' => %w[case interface from],
+        'igmp_behave' => %w[name stop hosts interface address group sources suppress count changes period]
       }.freeze
+      # igmp_behave's keys a script takes beyond those it needs: a host
+      # script's hosts, else every host here.
+      BEHAVE_TAKES = { churn: %i[hosts count changes period], query_storm: %i[suppress period], crowd: %i[count] }.freeze
+
+      # The catalog's row of a behaviour: the keys of igmp_behave it needs
+      # and those it takes. A router script, and crowd, at an address on
+      # an interface; a host script on the hosts here.
+      def self.behaviour_row(name)
+        b = IGMP::Behaviour::SCRIPTS.fetch(name)
+        needs = IGMP::Behaviour::NEEDS.fetch(name)
+        role = IGMP::Behaviour.role(name)
+        needs = role == :router || name == :crowd ? %i[interface address] + (needs - %i[address]) : needs - %i[hosts]
+        takes = BEHAVE_TAKES.fetch(name) { role == :router ? [] : %i[hosts] }
+        { name: name, role: role, description: b[1], expect: b[2], rfc: "RFC #{b[3]}", needs: needs, takes: takes }
+      end
+
       # The most hosts on one pim4r-sim.
       MAX_HOSTS = 1000
       MULTICAST = IPAddr.new('224.0.0.0/4')
@@ -62,35 +83,56 @@ module PIM
       # An IPv4 packet of protocol 2 heard on interface: each host there
       # takes a Query, or another host's v1 or v2 Report, as a host
       # checks it (Validation, role :host).
+      # A router script's router takes any message, as a router checks it
+      # (role :router). A packet dropped by every member here is counted
+      # as dropped once.
       def receive_igmp(interface, packet)
         ihl = (packet.getbyte(0) & 0x0f) * 4
         src = IPAddr.ntop(packet.byteslice(12, 4))
         dst = IPAddr.ntop(packet.byteslice(16, 4))
         hosts = igmp_hosts_on(interface)
-        return [] if hosts.empty? || @igmp[:hosts].key?(src)
+        routers = igmp_routers_on(interface)
+        return [] if (hosts.empty? && routers.empty?) || igmp_member?(src)
 
         m = IGMP::Message.new(packet.byteslice(ihl..))
         @igmp[:received][igmp_kind(m)] += 1
-        found = IGMP::Validation.check(m, src: src, dst: dst, router_alert: router_alert?(packet, ihl), role: :host)
-        if IGMP::Validation.drop?(found)
-          @igmp[:received][:dropped] += 1
-          return []
+        ra = router_alert?(packet, ihl)
+        out = []
+        taken = false
+        { host: hosts, router: routers }.each do |role, members|
+          next if members.empty?
+          next if IGMP::Validation.drop?(IGMP::Validation.check(m, src: src, dst: dst, router_alert: ra, role: role))
+
+          taken = true
+          members.each do |x|
+            out.concat(role == :host ? igmp_out(x, x[:host].receive(m, src: src, now: now)) : igmp_acts(x, x[:behaviour].receive(m, src: src, now: now)))
+          end
         end
-        hosts.flat_map { |h| igmp_out(h, h[:host].receive(m, src: src, now: now)) }
+        @igmp[:received][:dropped] += 1 unless taken
+        out
       rescue ArgumentError
         @igmp[:received][:unparsed] += 1
         []
       end
 
       def igmp_next_due
-        @igmp[:hosts].each_value.filter_map { _1[:host].next_due }.min
+        [*@igmp[:hosts].each_value.map { _1[:host].next_due },
+         *@igmp[:behaviours].each_value.map { _1[:behaviour].next_due }].compact.min
       end
 
       def igmp_tick
-        @igmp[:hosts].each_value.flat_map do |h|
+        out = @igmp[:hosts].each_value.flat_map do |h|
           due = h[:host].next_due
           due && due <= now ? igmp_out(h, h[:host].tick(now)) : []
         end
+        @igmp[:behaviours].values.each do |r|
+          due = r[:behaviour].next_due
+          next unless due && due <= now
+
+          out.concat(igmp_acts(r, r[:behaviour].tick(now)))
+          igmp_done(r) if r[:behaviour].done?
+        end
+        out
       end
 
       # Every host leaves its groups, its State-Change Reports sent once,
@@ -99,6 +141,11 @@ module PIM
       # other hosts still leave and the sockets still close.
       def igmp_stop
         n = @igmp[:hosts].size
+        @igmp[:behaviours].keys.each do |name|
+          igmp_unbehave(name)
+        rescue StandardError
+          nil
+        end
         @igmp[:hosts].each_value do |h|
           h[:host].state.keys.each { igmp_depart(h, _1) }
         end
@@ -124,30 +171,40 @@ module PIM
               { group: g, mode: r.mode.to_s, sources: r.sources }
             end }
         end,
+          behaviours: @igmp[:behaviours].map { |name, r| igmp_behaviour_row(name, r) },
           sent: @igmp[:sent].dup, received: @igmp[:received].dup }
       end
 
       def igmp_io(interface) = @igmp[:ios][interface]
 
-      # What the other hosts on its interface do on hearing an Out's v1 or
-      # v2 Report, once its socket has sent it: the LAN carries it to them
-      # (RFC 2236 3), while the socket does not give back what it sent,
-      # and receive_igmp leaves out a host's own packets. A Report not
-      # sent was heard by no one, so it suppresses nothing. A host takes
-      # no v3 Report (Host#receive), so a v3 Report is not given to them.
+      # What the others on its interface do on hearing an Out's message,
+      # once its socket has sent it: the LAN carries it to them (RFC 2236
+      # 3), while the socket does not give back what it sent, and
+      # receive_igmp leaves out the packets of members here. A message
+      # not sent was heard by no one, so it suppresses nothing. A host
+      # takes a Query and a v1 or v2 Report, not a v3 Report or a Leave
+      # (Host#receive); a router script's router takes any.
       def igmp_sent(out)
-        h = out.heard && @igmp[:hosts][IPAddr.ntop(out.packet.byteslice(12, 4))]
-        return [] unless h
+        m = out.heard
+        return [] unless m
 
-        igmp_hosts_on(h[:interface]).flat_map do |o|
-          o.equal?(h) ? [] : igmp_out(o, o[:host].receive(out.heard, src: h[:host].address, now: now))
+        src = IPAddr.ntop(out.packet.byteslice(12, 4))
+        heard = []
+        if m.is_a?(IGMP::Query) || m.is_a?(IGMP::Report)
+          igmp_hosts_on(out.interface).each do |o|
+            heard.concat(igmp_out(o, o[:host].receive(m, src: src, now: now))) unless o[:host].address == src
+          end
         end
+        igmp_routers_on(out.interface).each do |r|
+          heard.concat(igmp_acts(r, r[:behaviour].receive(m, src: src, now: now))) unless r[:behaviour].address == src
+        end
+        heard
       end
 
       private
 
       def igmp_reset
-        @igmp = { ios: {}, hosts: {}, sent: Hash.new(0), received: Hash.new(0) }
+        @igmp = { ios: {}, hosts: {}, behaviours: {}, sent: Hash.new(0), received: Hash.new(0) }
       end
 
       # ---- actions
@@ -262,7 +319,110 @@ module PIM
           receiver: IGMP::Fault.role(name), sent: 1, from: src, to: dst }.compact
       end
 
+      # A behaviour (IGMP::Behaviour) named name: on hosts:, else every
+      # host here; a router script, or crowd, at address on interface.
+      # The script's keys as the catalog's igmp_behaviours gives them.
+      # stop: true ends the one running.
+      def do_igmp_behave(b)
+        name = b['name'].to_s.to_sym
+        raise Refused, "unknown behaviour #{name.inspect}, one of #{IGMP::Behaviour.names.join(', ')}" \
+          unless IGMP::Behaviour.names.include?(name)
+        return igmp_unbehave(name) if b['stop']
+        raise Busy, "#{name} is running: stop it first" if @igmp[:behaviours].key?(name)
+
+        router = IGMP::Behaviour.role(name) == :router
+        opts = { random: @random, suppress: b['suppress'] ? true : false }
+        interface = nil
+        if router || name == :crowd
+          missing = %w[interface address].reject { b.key?(_1) }
+          raise Refused, "#{name} needs #{missing.join(' and ')}" unless missing.empty?
+
+          interface = text(b, 'interface')
+          opts[:address] = ipv4(b, 'address')
+          raise Refused, "address: #{opts[:address]} is a host here" if router && @igmp[:hosts].key?(opts[:address])
+        else
+          opts[:hosts] = igmp_chosen(b).map { _1[:host] }
+        end
+        opts[:group] = ipv4(b, 'group') if b.key?('group')
+        opts[:sources] = igmp_addresses(b, 'sources') if b.key?('sources')
+        opts[:count] = number(b, 'count', 1..MAX_HOSTS) if b.key?('count')
+        opts[:changes] = number(b, 'changes', 1..100_000) if b.key?('changes')
+        opts[:period] = seconds(b, 'period') if b.key?('period')
+        beh = begin
+          IGMP::Behaviour.new(name, **opts)
+        rescue ArgumentError => e
+          raise Refused, e.message
+        end
+        igmp_crowd(interface, beh.hosts) if name == :crowd
+        igmp_open(interface) if router
+        r = { name: name, behaviour: beh, interface: interface }
+        @igmp[:behaviours][name] = r
+        @events.publish(:igmp, "behaviour #{name}: #{beh.description}", data: { event: 'behave', name: name, state: 'start' })
+        @sockets.act(igmp_acts(r, beh.start(now)))
+        igmp_done(r) if beh.done?
+        answer = { behaviour: name, description: beh.description, expect: beh.expect, rfc: beh.rfc }
+        router ? answer.merge(interface: interface, address: beh.address) : answer.merge(hosts: beh.hosts.size)
+      end
+
+      # crowd's hosts, made here on interface, as igmp_hosts makes them.
+      def igmp_crowd(interface, hosts)
+        taken = hosts.map(&:address).select { @igmp[:hosts].key?(_1) }
+        raise Busy, "#{taken.join(', ')} already a host" unless taken.empty?
+        raise Refused, "#{@igmp[:hosts].size + hosts.size} hosts: at most #{MAX_HOSTS}" if @igmp[:hosts].size + hosts.size > MAX_HOSTS
+
+        igmp_open(interface)
+        hosts.each { @igmp[:hosts][_1.address] = { interface: interface, host: _1 } }
+      end
+
+      # The behaviour named ends: its stop sent if it can be.
+      def igmp_unbehave(name)
+        r = @igmp[:behaviours].delete(name) or raise Refused, "#{name} is not running"
+        @events.publish(:igmp, "behaviour #{name} stopped", data: { event: 'behave', name: name, state: 'stop' })
+        @sockets.act(igmp_acts(r, r[:behaviour].stop(now)))
+        { stopped: name }
+      end
+
+      def igmp_done(r)
+        @igmp[:behaviours].delete(r[:name])
+        @events.publish(:igmp, "behaviour #{r[:name]} done", data: { event: 'behave', name: r[:name], state: 'done' })
+      end
+
+      def igmp_behaviour_row(name, r)
+        b = r[:behaviour]
+        if b.role == :router
+          { name: name, interface: r[:interface], address: b.address, querier: b.router&.querier?,
+            groups: b.router&.groups&.keys&.sort_by { IPAddr.new(_1).to_i } }.compact
+        else
+          { name: name, hosts: b.hosts.map(&:address), changes: (b.changes if name == :churn) }.compact
+        end
+      end
+
       # ---- what goes out
+
+      # A behaviour's Acts: a host's actions as igmp_out sends them; a
+      # router script's, from its address on its interface.
+      def igmp_acts(r, acts)
+        acts.flat_map do |a|
+          h = @igmp[:hosts][a.address]
+          h ? igmp_out(h, a.actions) : igmp_router_out(r, a.actions)
+        end
+      end
+
+      # A router script's actions: each Send its packet, TTL 1 with the
+      # Router Alert; what its router says, an event.
+      def igmp_router_out(r, actions)
+        address = r[:behaviour].address
+        actions.flat_map do |a|
+          if a.is_a?(IGMP::Send)
+            @igmp[:sent][igmp_kind(a.message)] += 1
+            [Out.new(r[:interface], IGMP::Fault.ip(a.message.encode, src: address, dst: a.dst), a.message)]
+          else
+            @events.publish(:igmp, "#{r[:name]} #{address}: #{a}",
+                            data: { event: 'router', name: r[:name], address: address, news: a.to_s })
+            []
+          end
+        end
+      end
 
       # A host's actions: each Send its packet from the host, TTL 1 with
       # the Router Alert (RFC 9776 4); a change of mode, an event.
@@ -271,8 +431,7 @@ module PIM
           case a
           when IGMP::Send
             @igmp[:sent][igmp_kind(a.message)] += 1
-            [Out.new(h[:interface], IGMP::Fault.ip(a.message.encode, src: h[:host].address, dst: a.dst),
-                     a.message.is_a?(IGMP::Report) ? a.message : nil)]
+            [Out.new(h[:interface], IGMP::Fault.ip(a.message.encode, src: h[:host].address, dst: a.dst), a.message)]
           when IGMP::Host::CompatibilityChange
             @events.publish(:igmp, "host #{h[:host].address}: #{a}",
                             data: { host: h[:host].address, event: 'compatibility', from: a.from, to: a.to })
@@ -302,6 +461,13 @@ module PIM
       end
 
       def igmp_hosts_on(interface) = @igmp[:hosts].each_value.select { _1[:interface] == interface }
+
+      def igmp_routers_on(interface)
+        @igmp[:behaviours].each_value.select { _1[:interface] == interface && _1[:behaviour].router }
+      end
+
+      # A host here, or a router script's address: its own packets.
+      def igmp_member?(src) = @igmp[:hosts].key?(src) || @igmp[:behaviours].each_value.any? { _1[:behaviour].address == src }
 
       def igmp_chosen(b)
         return @igmp[:hosts].values.tap { raise Refused, 'no IGMP host: POST /api/igmp/hosts first' if _1.empty? } \

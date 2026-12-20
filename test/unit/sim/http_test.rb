@@ -46,8 +46,8 @@ class SimHttp_Test < Test::Unit::TestCase
     s, a = @http.handle('GET', '/')
     assert_equal 200, s
     assert_equal 'X-PIM4R: routescope', a[:post_header]
-    assert_equal %w[/api/behave /api/bsr /api/fault /api/igmp/fault /api/igmp/hosts /api/igmp/join /api/igmp/send
-                    /api/join /api/neighbor /api/register /api/send /api/stop],
+    assert_equal %w[/api/behave /api/bsr /api/fault /api/igmp/behave /api/igmp/fault /api/igmp/hosts /api/igmp/join
+                    /api/igmp/send /api/join /api/neighbor /api/register /api/send /api/stop],
                  a[:actions].keys
     assert_equal %w[case to], a[:actions]['/api/fault'], 'each with the keys it takes'
     assert_equal %w[case interface from], a[:actions]['/api/igmp/fault']
@@ -63,7 +63,7 @@ class SimHttp_Test < Test::Unit::TestCase
     assert_equal [PIM::VERSION, 1, 0], a.values_at(:version, :api, :event_seq)
     assert_equal ['GET /api/catalog', 'GET /api/events', 'GET /api/igmp/hosts', 'GET /api/info', 'GET /api/received',
                   'GET /api/sent', 'GET /api/status', 'POST /api/behave', 'POST /api/bsr', 'POST /api/fault',
-                  'POST /api/igmp/fault', 'POST /api/igmp/hosts', 'POST /api/igmp/join', 'POST /api/igmp/send',
+                  'POST /api/igmp/behave', 'POST /api/igmp/fault', 'POST /api/igmp/hosts', 'POST /api/igmp/join', 'POST /api/igmp/send',
                   'POST /api/join', 'POST /api/neighbor', 'POST /api/register', 'POST /api/send', 'POST /api/stop'],
                  a[:methods]
     assert_equal Sim::Injector::EVENT_KINDS.map(&:to_s), a[:event_kinds]

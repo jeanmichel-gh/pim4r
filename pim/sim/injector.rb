@@ -181,7 +181,8 @@ module PIM
           end,
           igmp_faults: IGMP::Fault.catalog.map do |e|
             e.slice(:name, :finding, :description, :action, :escalate, :rfc).merge(receiver: IGMP::Fault.role(e[:name])).compact
-          end }
+          end,
+          igmp_behaviours: IGMP::Behaviour.names.map { Igmp.behaviour_row(_1) } }
       end
 
       # The sequence of its last event, 0 before any.

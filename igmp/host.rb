@@ -66,7 +66,9 @@ module IGMP
     # The smallest that holds a Report with one record of one source.
     MIN_OCTETS = 8 + 8 + 4
 
-    attr_reader :address, :timers, :compatibility, :v1_querier_until, :v2_querier_until, :max_octets
+    attr_reader :address, :timers, :compatibility, :v1_querier_until, :v2_querier_until, :max_octets, :version
+
+    VERSIONS = [1, 2, 3].freeze
 
     # address        the host's address, the Reports' source
     # timers         the host's Timers: its robustness, the Unsolicited
@@ -76,10 +78,16 @@ module IGMP
     #                an SSM-only network (7.2.1's option)
     # max_octets     the largest Report, the interface's MTU less its IP
     #                header (4.2.17)
+    # version        the newest IGMP the host speaks: 3, or 2 for an RFC
+    #                2236 host, 1 for an RFC 1112 one. Its mode never goes
+    #                above it (Table 11 with the host's own version), as
+    #                the behaviours old_host and old_v1_host (docs/igmp.md)
     def initialize(address:, timers: Timers.new, random: Random.new, older_queriers: true,
-                   max_octets: MAX_OCTETS)
+                   max_octets: MAX_OCTETS, version: 3)
       raise ArgumentError, "max_octets #{max_octets} holds no record (#{MIN_OCTETS} at least)" \
         unless max_octets.is_a?(Integer) && max_octets >= MIN_OCTETS
+
+      @version = checked_version(version)
 
       @max_octets = max_octets
       @address = address.to_s
@@ -88,7 +96,7 @@ module IGMP
       @older_queriers = older_queriers
       @sockets = Hash.new { |h, k| h[k] = {} }
       @state = {}
-      @compatibility = 3
+      @compatibility = @version
       @v1_querier_until = nil
       @v2_querier_until = nil
       cancel
@@ -126,6 +134,28 @@ module IGMP
       fresh ? @state[group] = fresh : @state.delete(group)
       out.concat(changed(group, old, fresh || NONE, now)) unless old == (fresh || NONE)
       out
+    end
+
+    # The newest version the host speaks from now: its mode the older of
+    # that and its queriers' (Table 11), so back to 3 only once no older
+    # querier is present. The mode's change cancels what was pending, as
+    # a querier's does (7.2.1).
+    def speak(version, now:)
+      @version = checked_version(version)
+      due(now)
+    end
+
+    # The group gone as a host that leaves without a word: no Report and
+    # no Leave, and none of the group's pending ones (the behaviour
+    # silent_leave, docs/igmp.md). The routers find out when its Group
+    # Membership Interval runs out (9776 8.4).
+    def forget(group)
+      group = group.to_s
+      @sockets.each_value { _1.delete(group) }
+      @sockets.reject! { |_, groups| groups.empty? }
+      @state.delete(group)
+      [@fmc_left, @source_left, @change_at, @group_at, @old_at, @old_left, @last_reporter].each { _1.delete(group) }
+      []
     end
 
     # A Query, or another host's v1 or v2 Report, heard on the
@@ -202,12 +232,19 @@ module IGMP
       out
     end
 
-    # Table 11.
+    def checked_version(version)
+      raise ArgumentError, "version #{version.inspect} is not one of #{VERSIONS.join(', ')}" unless VERSIONS.include?(version)
+
+      version
+    end
+
+    # Table 11, never above the host's own version.
     def mode_change
       mode = if @v1_querier_until then 1
              elsif @v2_querier_until then 2
              else 3
              end
+      mode = [mode, @version].min
       return [] if mode == @compatibility
 
       from = @compatibility

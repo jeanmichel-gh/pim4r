@@ -422,4 +422,74 @@ class IgmpHost_Test < Test::Unit::TestCase
     assert_equal 9000 - 24, host(max_octets: 9000 - 24).max_octets
     assert_raise(ArgumentError) { host(max_octets: 19) }
   end
+
+  # ---- an older host, and a silent leave (the behaviours old_host,
+  # old_v1_host and silent_leave, docs/igmp.md)
+
+  # An RFC 2236 host: v2 Reports to the group, its answer to any Query
+  # one, a Leave when it reported last; never v3, whatever it hears.
+  def test_a_v2_host
+    h = host(version: 2)
+    assert_equal [2, 2], [h.version, h.compatibility]
+    out = h.listen(G, :exclude, [], now: 0.0)
+    assert_equal [[Report, 2, G, G]], out.grep(Send).map { [_1.message.class, _1.message.version, _1.message.group, _1.dst] }
+    settle(h, 20.0)
+    h.receive(Query.new(version: 3, max_resp: 10.0), src: '10.0.0.1', now: 30.0)
+    answer = h.tick(h.next_due)
+    assert_equal [[Report, 2]], answer.grep(Send).map { [_1.message.class, _1.message.version] }, 'a v3 Query answered in v2'
+    settle(h, 1000.0)
+    assert_equal 2, h.compatibility, 'never v3'
+    assert_equal [[Leave, G, Message::ALL_ROUTERS]],
+                 h.listen(G, :include, [], now: 1000.0).grep(Send).map { [_1.message.class, _1.message.group, _1.dst] }
+  end
+
+  # An RFC 1112 host: v1 Reports, and no Leave.
+  def test_a_v1_host
+    h = host(version: 1)
+    assert_equal [[Report, 1]], h.listen(G, :exclude, [], now: 0.0).grep(Send).map { [_1.message.class, _1.message.version] }
+    settle(h, 20.0)
+    assert_empty h.listen(G, :include, [], now: 20.0).grep(Send)
+    assert_raise(ArgumentError) { host(version: 4) }
+  end
+
+  # speak: the newest version a host speaks from now, its mode the older
+  # of that and its queriers' (Table 11); back to 3 at once with no
+  # older querier, or when that querier's timer runs out.
+  def test_speak
+    h = host
+    h.listen(G, :exclude, [], now: 0.0)
+    settle(h, 5.0)
+    assert_equal [Host::CompatibilityChange.new(3, 2)], h.speak(2, now: 10.0)
+    assert_equal [[Report, 2]],
+                 h.listen('239.2.2.2', :exclude, [], now: 11.0).grep(Send).map { [_1.message.class, _1.message.version] }
+    assert_equal [Host::CompatibilityChange.new(2, 3)], h.speak(3, now: 20.0)
+    h.speak(1, now: 30.0)
+    assert_equal 1, h.compatibility
+    h.receive(Query.new(version: 2, max_resp: 10.0), src: '10.0.0.1', now: 40.0)
+    assert_equal [Host::CompatibilityChange.new(1, 2)], h.speak(3, now: 50.0), 'a v2 querier still present'
+    settle(h, 40.0 + h.timers.older_version_querier_present_interval + 1)
+    assert_equal 3, h.compatibility
+    assert_raise(ArgumentError) { h.speak(0, now: 600.0) }
+  end
+
+  # forget: the group gone as a host that leaves without a word: nothing
+  # sent, nothing left to send, no answer for it to a Query.
+  def test_forget
+    h = host
+    h.listen(G, :exclude, [], now: 0.0)
+    h.listen('239.2.2.2', :include, [A], now: 0.0)
+    assert_empty h.forget(G), 'nothing sent, its retransmission pending'
+    assert_equal ['239.2.2.2'], h.state.keys
+    settle(h, 5.0)
+    h.receive(Query.new(version: 3, max_resp: 10.0), src: '10.0.0.1', now: 10.0)
+    assert_equal [[[:is_in, '239.2.2.2', [A]]]], records(h.tick(h.next_due)), 'no answer for the group forgotten'
+    assert_empty h.forget('239.9.9.9')
+
+    v2 = host(version: 2)
+    v2.listen(G, :exclude, [], now: 0.0)
+    assert_empty v2.forget(G)
+    assert_nil v2.next_due, 'its unsolicited Report not sent'
+    assert_empty v2.listen(G, :include, [], now: 1.0).grep(Send), 'no Leave: it has no group'
+  end
+
 end
