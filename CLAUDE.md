@@ -225,7 +225,8 @@ test/functional/    the functional tier: programs in one process;
                     property_test.rb, the property on random topologies;
                     igmp_lan_test.rb, IGMP's routers and hosts on a LAN;
                     igmp_behaviour_test.rb, each IGMP::Behaviour against
-                    an IGMP::Router
+                    an IGMP::Router; igmp_receivers_test.rb, IGMP on Net
+                    with PIM's Trees, receiver LANs and their asserts
 test/interop/       the interop tier: against FRR's pimd, root. lab.rb
                     runs FRR natively or from its image; hello_peer.rb
                     is our side, Neighbors and Tree on a raw socket;
@@ -601,7 +602,7 @@ joins.
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
 | `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
-| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the functional tier with `PIM::Tree` (the querier, the DR and the assert winner as three routers) and the property with losses |
+| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the receiver LANs with `PIM::Tree` and the property with losses, #43 |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -898,3 +899,15 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   the link-local groups the kernel of `pim4rd`'s namespace reports.
   The design's functional cases with `PIM::Tree`, and the property with
   losses, are left for 4e.
+- 2026-12-20: 4d merged as 55da6b8. IGMP's 4e, opened as #43: the
+  design's functional cases with `PIM::Tree`. `Net` gains IGMP routers
+  and hosts, their membership given to each Tree through
+  `Core.local_membership`, `Core#membership`'s translation made a class
+  method. Receiver LANs where the querier, the DR and the assert winner
+  are three routers, and where the (*,G) and (S,G) winners are two;
+  every check measured against RFC 7761 4.6.2 and 4.6.3, and each test
+  seen to fail with its piece of IGMP taken out. The LAN property gains
+  losses below the robustness, one message of each retransmission
+  train lost but never two in a row. Two early failures were my loss
+  model's, keyed too coarsely, not IGMP's: a train is per group for a
+  mode change or a Group Specific Query, per source otherwise.
