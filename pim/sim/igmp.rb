@@ -71,6 +71,10 @@ module PIM
         { name: name, role: role, description: b[1], expect: b[2], rfc: "RFC #{b[3]}", needs: needs, takes: takes }
       end
 
+      # The host scripts that set their hosts' version until stopped:
+      # one at a time on a host, since each stop gives v3 back.
+      VERSION_SCRIPTS = %i[old_host old_v1_host ssm_v2].freeze
+
       # The most hosts on one pim4r-sim.
       MAX_HOSTS = 1000
       MULTICAST = IPAddr.new('224.0.0.0/4')
@@ -345,6 +349,7 @@ module PIM
           end
         else
           opts[:hosts] = igmp_chosen(b).map { _1[:host] }
+          igmp_version_free(name, opts[:hosts]) if VERSION_SCRIPTS.include?(name)
         end
         opts[:group] = ipv4(b, 'group') if b.key?('group')
         opts[:sources] = igmp_addresses(b, 'sources') if b.key?('sources')
@@ -470,6 +475,16 @@ module PIM
 
       def igmp_routers_on(interface)
         @igmp[:behaviours].each_value.select { _1[:interface] == interface && _1[:behaviour].router }
+      end
+
+      # No host of hosts has its version set by another running script.
+      def igmp_version_free(name, hosts)
+        held = @igmp[:behaviours].each_value.flat_map do |r|
+          next [] unless VERSION_SCRIPTS.include?(r[:name]) && r[:name] != name
+
+          (r[:behaviour].hosts & hosts).map { "#{_1.address}: its version is #{r[:name]}'s" }
+        end
+        raise Busy, held.join('; ') unless held.empty?
       end
 
       # Each address is one member here: a host's, or a router script's.

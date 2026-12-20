@@ -224,9 +224,11 @@ with the keys the catalog's `igmp_behaviours` gives for it: those it
   host by default: `silent_leave` (`group`) forgets the group without a
   word; `old_host` and `old_v1_host` speak v2 or v1; `ssm_v2` (`group`
   in 232.0.0.0/8) sends a v2 Report for it, and takes no host already
-  listening to that group, since its stop forgets it; `churn` changes groups
-  fast: `changes` (100) joins or leaves of `count` (10) groups from
-  239.100.0.1, `period` (0.1 s) apart.
+  listening to that group, since its stop forgets it. These three set
+  their hosts' version until stopped, so one at a time holds a host;
+  another of them on that host is 409, on other hosts it runs beside.
+  `churn` changes groups fast: `changes` (100) joins or leaves of
+  `count` (10) groups from 239.100.0.1, `period` (0.1 s) apart.
 - `crowd` makes `count` (1000) hosts from `address` on `interface`,
   each joined to `group`, as `igmp/hosts` and `igmp/join` would. If
   their first Reports fail to go, the action answers the error, the

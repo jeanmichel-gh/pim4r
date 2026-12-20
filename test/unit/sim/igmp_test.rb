@@ -470,6 +470,22 @@ class SimIgmp_Test < Test::Unit::TestCase
     behave('name' => 'crowd', 'interface' => 'e0', 'address' => '10.1.3.1', 'count' => 1, 'group' => G)
   end
 
+  # One script at a time sets a host's version: old_host, old_v1_host
+  # and ssm_v2 take no host another of them holds; on other hosts they
+  # run side by side, and each stop gives back its own.
+  def test_behave_one_version_script_a_host
+    hosts(3)
+    behave('name' => 'old_host', 'hosts' => [H])
+    e = assert_raise(Sim::Busy) { behave('name' => 'old_v1_host', 'hosts' => [H, '10.1.0.21']) }
+    assert_equal "#{H}: its version is old_host's", e.message
+    assert_raise(Sim::Busy) { behave('name' => 'ssm_v2', 'group' => '232.1.1.1') }
+    behave('name' => 'old_v1_host', 'hosts' => ['10.1.0.21'])
+    behave('name' => 'ssm_v2', 'group' => '232.1.1.1', 'hosts' => ['10.1.0.22'])
+    assert_equal [2, 1, 2], @sim.igmp_hosts[:hosts].map { _1[:compatibility] }
+    behave('name' => 'old_v1_host', 'stop' => true)
+    assert_equal [2, 3, 2], @sim.igmp_hosts[:hosts].map { _1[:compatibility] }, "old_host's host keeps v2"
+  end
+
   def test_behave_refusals
     refused = ->(body) { assert_raise(Sim::Refused, body.to_s) { behave(body) }.message }
     assert_match(/unknown behaviour :nonesuch, one of silent_leave/, refused.call('name' => 'nonesuch'))
