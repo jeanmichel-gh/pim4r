@@ -235,7 +235,8 @@ test/kernel/        step 0's measurements of the kernel, root, kept as
                     pim4r-sim against pim4rd, sim_igmp_test.rb its IGMP
                     hosts
 test/matrix/        fault_matrix_test.rb, pim4rd's column of the fault
-                    matrix, root (docs/fault-matrix.md)
+                    matrix, root (docs/fault-matrix.md);
+                    igmp_fault_matrix_test.rb, its IGMP section
 test/support/       helpers for the tests; netns.rb, the kernel tier's
                     namespaces; net.rb, Net: routers, each a
                     Tree and its Neighbors, on LANs in memory, on a
@@ -595,7 +596,7 @@ joins.
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
 | `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
-| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`; 4d `IGMP::Behaviour` and the functional tier |
+| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour` and the functional tier |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -865,3 +866,18 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   action of the API is taken from the loopback only, whatever the
   bind. ldp4r-sim, bfd4r-sim, eigrp4r-sim and rip4r-sim, whose API this
   one copies, still take actions from any address they bind.
+- 2026-12-20: IGMP's 4c, opened as #41: IGMP's section of the fault
+  matrix (`docs/fault-matrix.md`), each router entry of `IGMP::Fault`
+  sent whole by `pim4r-sim` to a fresh `pim4rd` in namespaces, held to
+  the RFC, in CI's fault matrix job. Every entry agrees. pim4rd is
+  10.1.0.20, above the sim, with robustness 3 and a Query Interval of
+  60, so a General Query elects the sim and a default shows. The
+  control found that a Group-and-Source-Specific Query from the sim
+  sets pim4rd's robustness to its QRV while pim4rd stays querier: RFC
+  9776 4.1.6 adopts the QRV of any Query, as `Querier` was built to.
+  Its review: each entry's groups and querier are also held to a
+  table of the state the RFCs lead to, so an ignored record installed
+  or a wrong default fails; a Last Member Query Interval of 5 s, so a
+  lowered timer is still there when read; and a teardown that cleans up
+  after a sim that exited. `test/matrix/fault_matrix_test.rb`, PIM's,
+  has the same teardown, not changed here.

@@ -94,6 +94,11 @@ jobs:
           bundler-cache: true
       - name: pim4rd's column of the fault matrix, as root
         run: sudo env "PATH=$PATH" PIM4R_REQUIRE_ROOT=1 bundle exec ruby -I. test/matrix/fault_matrix_test.rb
+      # IGMP's section (routescope docs/design/igmp.md, step 4c): each
+      # router entry of IGMP::Fault's catalog, sent whole by pim4r-sim to
+      # pim4rd. About a minute.
+      - name: pim4rd's column of IGMP's fault matrix, as root
+        run: sudo env "PATH=$PATH" PIM4R_REQUIRE_ROOT=1 bundle exec ruby -I. test/matrix/igmp_fault_matrix_test.rb
 
   # The interop tier: the wire checks against FRR's pimd, natively, in
   # network namespaces. Root. PIM4R_REQUIRE_FRR makes a run that cannot
