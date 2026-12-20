@@ -205,7 +205,9 @@ igmp/               IGMP (routescope docs/design/igmp.md), knowing nothing of
                     General Queries; group.rb, a router's state for one
                     group, Tables 7 to 10 and 12; router.rb, one
                     interface's Querier and Groups; host.rb, a host's
-                    side, section 5 and 7.2; send.rb, IGMP::Send
+                    side, section 5 and 7.2; send.rb, IGMP::Send;
+                    fault.rb, IGMP::Fault, the catalog of crafted
+                    packets (docs/igmp.md, "The fault catalog")
 exe/                the programs: pim4rd, pim4r-cli, pim4r-sim, pim4r (capture),
                     pim4r-flow
 Dockerfile          the images routescope builds: pim4r (pim4rd, pim4r-cli,
@@ -591,7 +593,7 @@ joins.
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
 | `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
-| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37 |
+| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults; 4c the fault matrix against `pim4rd`; 4d `IGMP::Behaviour` and the functional tier |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -838,3 +840,11 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   10.7.1: the querier election both ways, each side reading the other's
   specific Queries, and a receiver's (S,G) forwarded by whichever is DR
   while the other queries (`docs/igmp.md`, "With Linux hosts and FRR").
+- 2026-12-19: IGMP's step 4, in four pull requests, as PIM's steps 6
+  and 7 were. 4a, opened as #38: `IGMP::Fault`, one entry for each
+  `Validation` finding and its variants, 21 in all, each the whole IPv4
+  packet, since IGMP's faults are also in the IP header. Each router
+  entry, given to pim4rd's `Core` under each policy, is counted once
+  and leaves the state a table names (the review of #38). A router in
+  v2 mode adopts a v3 Query's QRV and QQI; RFC 9776 7.3.1 leaves it
+  open, and it is not decided.
