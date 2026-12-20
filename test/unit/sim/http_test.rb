@@ -45,10 +45,12 @@ class SimHttp_Test < Test::Unit::TestCase
     s, a = @http.handle('GET', '/')
     assert_equal 200, s
     assert_equal 'X-PIM4R: routescope', a[:post_header]
-    assert_equal %w[/api/behave /api/bsr /api/fault /api/join /api/neighbor /api/register /api/send /api/stop],
+    assert_equal %w[/api/behave /api/bsr /api/fault /api/igmp/fault /api/igmp/hosts /api/igmp/join /api/igmp/send
+                    /api/join /api/neighbor /api/register /api/send /api/stop],
                  a[:actions].keys
     assert_equal %w[case to], a[:actions]['/api/fault'], 'each with the keys it takes'
-    assert_equal %w[/api/catalog /api/events /api/info /api/received /api/sent /api/status], a[:reads]
+    assert_equal %w[case interface from], a[:actions]['/api/igmp/fault']
+    assert_equal %w[/api/catalog /api/events /api/igmp/hosts /api/info /api/received /api/sent /api/status], a[:reads]
   end
 
   # routescope docs/design/pim-views.md, question 1: api.info's shape,
@@ -58,14 +60,29 @@ class SimHttp_Test < Test::Unit::TestCase
     s, a = @http.handle('GET', '/api/info')
     assert_equal 200, s
     assert_equal [PIM::VERSION, 1, 0], a.values_at(:version, :api, :event_seq)
-    assert_equal ['GET /api/catalog', 'GET /api/events', 'GET /api/info', 'GET /api/received', 'GET /api/sent',
-                  'GET /api/status', 'POST /api/behave', 'POST /api/bsr', 'POST /api/fault', 'POST /api/join',
-                  'POST /api/neighbor', 'POST /api/register', 'POST /api/send', 'POST /api/stop'], a[:methods]
+    assert_equal ['GET /api/catalog', 'GET /api/events', 'GET /api/igmp/hosts', 'GET /api/info', 'GET /api/received',
+                  'GET /api/sent', 'GET /api/status', 'POST /api/behave', 'POST /api/bsr', 'POST /api/fault',
+                  'POST /api/igmp/fault', 'POST /api/igmp/hosts', 'POST /api/igmp/join', 'POST /api/igmp/send',
+                  'POST /api/join', 'POST /api/neighbor', 'POST /api/register', 'POST /api/send', 'POST /api/stop'],
+                 a[:methods]
     assert_equal Sim::Injector::EVENT_KINDS.map(&:to_s), a[:event_kinds]
     assert_equal 1, @calls, 'on the loop'
     @http.handle('POST', '/api/neighbor', POST, NEIGHBOR)
     assert_operator @http.handle('GET', '/api/info')[1][:event_seq], :>, 0, 'the sequence of its last event'
     assert_equal 405, @http.handle('POST', '/api/info', POST)[0]
+  end
+
+  # /api/igmp/hosts is both: a GET reads the hosts, a POST starts some,
+  # with the header like any POST.
+  def test_a_path_both_read_and_posted
+    s, a = @http.handle('GET', '/api/igmp/hosts')
+    assert_equal [200, []], [s, a[:hosts]]
+    assert_equal 403, @http.handle('POST', '/api/igmp/hosts', {}, '{}')[0]
+    s, a = @http.handle('POST', '/api/igmp/hosts', POST, '{"interface": "eth1"}')
+    assert_equal [400, 'address is required'], [s, a[:error]]
+    s, a = @http.handle('DELETE', '/api/igmp/hosts')
+    assert_equal [405, '/api/igmp/hosts is a GET or a POST'], [s, a[:error]]
+    assert_equal [405, '/api/igmp/join is a POST'], @http.handle('GET', '/api/igmp/join').then { [_1[0], _1[1][:error]] }
   end
 
   def test_reads_run_on_the_loop

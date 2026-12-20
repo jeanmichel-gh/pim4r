@@ -50,7 +50,12 @@ neighbor, or a script already running.
 | `POST /api/fault` | one catalog entry to a receiver |
 | `POST /api/join` | a Join or Prune of the neighbor's own, once or kept |
 | `POST /api/register` | Registers, or Null-Registers, to an RP |
-| `POST /api/stop` | the neighbor, or only its script, kept Joins or Registers |
+| `POST /api/stop` | the neighbor, or only its script, kept Joins or Registers, or the IGMP hosts |
+| `POST /api/igmp/hosts` | starts IGMP hosts on an interface |
+| `POST /api/igmp/join` | hosts join or leave a group |
+| `POST /api/igmp/send` | one IGMP packet, from a hash or as octets |
+| `POST /api/igmp/fault` | one IGMP catalog entry |
+| `GET /api/igmp/hosts` | each host's groups and mode, and the IGMP sent and received |
 | `GET /api/status` | the neighbor: its DR, neighbors, BSR state, RPs, kept Joins and Registers |
 | `GET /api/sent` | what it sent, by message, with the sends and faults counted |
 | `GET /api/received` | what it received, by message, the Register-Stops, the last 100 |
@@ -120,7 +125,76 @@ Border bit. What the RP answers is in `GET /api/received`.
 
 With no key, the whole neighbor: a candidate's withdrawal, Hellos with
 Holdtime 0, and its socket closed. With `script`, only the script, and
-the Core goes on. With `joins` or `registers`, only those kept.
+the Core goes on. With `joins` or `registers`, only those kept. With
+`igmp`, only the IGMP hosts: each leaves its groups at once, and the
+IGMP sockets close. The program's own stop does that too.
+
+## IGMP
+
+pim4r-sim also acts as IGMP hosts, and sends any IGMP packet: IGMP's
+step 4b (routescope `docs/design/igmp.md`, "In `pim4r-sim`"). It needs
+no PIM neighbor. Each host is an `IGMP::Host` (`docs/igmp.md`) with an
+address of its own, on the interface's subnet but on no interface: a
+lab's thousand receivers in one container.
+
+**Its socket.** Each interface's IGMP goes through one `AF_PACKET`
+socket of the IP protocol (`pim/sim/igmp_io.rb`), opened by the first
+action on that interface. Measured on Linux 7.0 in two namespaces:
+
+- It sends the packet as written. A raw IP socket would not: the kernel
+  fills in a source of 0.0.0.0, which `zero_source` needs kept.
+- It hears every IGMP packet on the link, a Query to a group no host
+  here joined included. A raw IP socket hears a group only when the
+  interface joined it, and then the kernel would report that group
+  itself, from the interface's address.
+- It sends to multicast addresses only, to the group's link address
+  (RFC 1112 6.4). A unicast one would need ARP, so it is refused.
+
+What the hosts hear is checked as a host checks it (`Validation`, role
+`:host`); a Query to 224.0.0.2, for one, is dropped. A packet from one
+of its own hosts is not heard.
+
+### igmp/hosts
+
+`interface` and `address`, the first host's; `count` hosts (1 by
+default, at most 1000 in all) from that address up. Each is joined to
+nothing. An address already a host is 409.
+
+### igmp/join
+
+`group`, and which record (RFC 9776 3.1, one socket per host):
+
+- no other key: any source, `EXCLUDE {}`;
+- `sources`, a list: `INCLUDE` them; with `exclude`, `EXCLUDE` them;
+- `leave`: `INCLUDE {}`, the group left.
+
+`hosts`, a list of addresses, picks the hosts; every host by default.
+Each host sends its State-Change Report at once and again Robustness
+times (5.1); in v1 or v2 mode, the older Report or Leave. The answer
+has the record and how many packets went now.
+
+### igmp/send
+
+`interface`, `from`, and `message`, a hash as `to_hash` gives it
+(`{"type": "report", "version": 2, "group": "239.1.1.1"}`), or
+`octets` in hex, sent as they are. It goes where its type goes (a v3
+Report to 224.0.0.22, a Leave to 224.0.0.2, a General Query to
+224.0.0.1, any other to its group) unless `to` names a group. `ttl` is
+1 and the Router Alert is on, unless `ttl` or `router_alert: false`
+say otherwise.
+
+### igmp/fault
+
+`case`, a name of `IGMP::Fault`'s catalog, `interface` and `from`, the
+peer. The packet is the entry's whole, its source and destination
+included: `zero_source` comes from 0.0.0.0. The answer is what the
+receiver must do, and whether the entry is for a router or a host.
+
+### GET /api/igmp/hosts
+
+Each host: its address, interface, compatibility mode (1, 2 or 3) and
+its groups with their mode and sources; then what was sent and received,
+by kind. A host's change of mode is an event of kind `igmp`.
 
 ## Its tests
 
@@ -130,8 +204,18 @@ the Core goes on. With `joins` or `registers`, only those kept.
   LAN in memory, on a manual clock: each the neighbor of the other, a
   kept Join holding the Core's state, the RP stopping Registers, a
   fault's finding, `dr_grab` and a goodbye.
+- `test/unit/sim/igmp_test.rb`: the IGMP hosts, their Reports,
+  retransmissions and answers to Queries, the packets sent as given,
+  the catalog's entries, the stop, and each refusal, with the socket
+  faked and the clock manual.
 - `test/kernel/sim_test.rb`: the program against `exe/pim4rd` over real
   sockets, each in a network namespace, driven over HTTP. Root.
+- `test/kernel/sim_igmp_test.rb`: the IGMP hosts against `pim4rd` the
+  same way: two hosts join, one leaves and the other answers pim4rd's
+  Group-Specific Query, so the group stays, then it goes 2 s after the
+  last; the hosts answer a General Query after `clear.igmp`; a source of
+  0.0.0.0, a Report without the Router Alert and a bad checksum reach
+  pim4rd as written; and the stop's leaves. Root.
 
 Each of 26 changes to the injector, the API and the file was caught by
 these tests, the root test aside (`git log` has the list).

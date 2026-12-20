@@ -57,10 +57,13 @@ module PIM
       HEADER_VALUE = 'routescope'
 
       READS = { '/api/status' => :status, '/api/sent' => :sent, '/api/received' => :received,
-                '/api/catalog' => :catalog, '/api/events' => :events_since, '/api/info' => :info }.freeze
+                '/api/catalog' => :catalog, '/api/events' => :events_since, '/api/info' => :info,
+                '/api/igmp/hosts' => :igmp_hosts }.freeze
       ACTIONS = { '/api/send' => 'send', '/api/fault' => 'fault', '/api/neighbor' => 'neighbor',
                   '/api/behave' => 'behave', '/api/join' => 'join', '/api/register' => 'register',
-                  '/api/bsr' => 'bsr', '/api/stop' => 'stop' }.freeze
+                  '/api/bsr' => 'bsr', '/api/stop' => 'stop', '/api/igmp/hosts' => 'igmp_hosts',
+                  '/api/igmp/join' => 'igmp_join', '/api/igmp/send' => 'igmp_send',
+                  '/api/igmp/fault' => 'igmp_fault' }.freeze
       REASONS = { 200 => 'OK', 400 => 'Bad Request', 403 => 'Forbidden', 404 => 'Not Found',
                   405 => 'Method Not Allowed', 409 => 'Conflict', 413 => 'Payload Too Large',
                   500 => 'Internal Server Error' }.freeze
@@ -139,7 +142,8 @@ module PIM
         route, query = path.to_s.split('?', 2)
         return index if ['/', '/api'].include?(route)
 
-        if READS.key?(route)
+        # A path may be both, as /api/igmp/hosts: a GET reads it.
+        if READS.key?(route) && (method == 'GET' || !ACTIONS.key?(route))
           return [405, { error: "#{route} is a GET" }] unless method == 'GET'
 
           read = READS[route]
@@ -148,7 +152,7 @@ module PIM
         end
         action = ACTIONS[route]
         return not_found(route) unless action
-        return [405, { error: "#{route} is a POST" }] unless method == 'POST'
+        return [405, { error: "#{route} is a #{'GET or a ' if READS.key?(route)}POST" }] unless method == 'POST'
         return [403, { error: "a POST needs #{HEADER.upcase}: #{HEADER_VALUE}" }] unless headers[HEADER].to_s == HEADER_VALUE
 
         b = parse_body(body)

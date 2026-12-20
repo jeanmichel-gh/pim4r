@@ -283,6 +283,14 @@ IGMP::Fault.context(:bad_checksum, peer: '10.1.0.9', receiver: '10.1.0.1')   # w
 Report, accepted under every policy, since RFC 1112's hosts send no
 Router Alert; and a Query at a host, which a host ignores (9.1).
 
+## In pim4r-sim
+
+`pim4r-sim` runs IGMP hosts, each an `IGMP::Host` with an address of
+its own, and sends any IGMP packet or catalog entry whole, its IP
+header included: `/api/igmp/hosts`, `join`, `send` and `fault`
+(`docs/sim.md`, "IGMP"). It is step 4b; the fault
+matrix against `pim4rd` and the behaviours come next.
+
 ## Tests
 
 - `test/unit/igmp/group_test.rb`: each row of Tables 8, 9 and 10 is a

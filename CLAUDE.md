@@ -184,8 +184,9 @@ pim/daemon/         pim4rd and pim4r-cli (docs/daemon.md): config.rb, the
                     API; events.rb; server.rb, the program; client.rb
                     and cli.rb, pim4r-cli
 pim/sim/            pim4r-sim (docs/sim.md): injector.rb, the neighbor and
-                    the actions; http.rb, the API; config.rb, its file;
-                    server.rb, the program
+                    the actions; igmp.rb, the IGMP hosts and packets;
+                    igmp_io.rb, IGMP's AF_PACKET socket; http.rb, the API;
+                    config.rb, its file; server.rb, the program
 pim/flow.rb         pim4r-flow (docs/flow.md): send and listen, JSON lines
 pim/capture.rb      pim4r capture (docs/capture.md): its options, tcpdump,
                     one JSON line per frame; not loaded by pim4r.rb
@@ -231,7 +232,8 @@ test/kernel/        step 0's measurements of the kernel, root, kept as
                     three pim4rds through the kernel; capture_test.rb
                     runs pim4r capture on a veth, with pim_send.rb
                     sending PIM from the other end; sim_test.rb runs
-                    pim4r-sim against pim4rd
+                    pim4r-sim against pim4rd, sim_igmp_test.rb its IGMP
+                    hosts
 test/matrix/        fault_matrix_test.rb, pim4rd's column of the fault
                     matrix, root (docs/fault-matrix.md)
 test/support/       helpers for the tests; netns.rb, the kernel tier's
@@ -593,7 +595,7 @@ joins.
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
 | `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
-| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults; 4c the fault matrix against `pim4rd`; 4d `IGMP::Behaviour` and the functional tier |
+| IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`; 4d `IGMP::Behaviour` and the functional tier |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -851,3 +853,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
 - 2026-12-19: #39, a router configured for v2 keeps its own robustness
   and Query Interval when it hears a v3 Query; it still elects by
   address and warns (the owner, on the review of #38).
+- 2026-12-20: IGMP's 4b, opened as #40: `pim4r-sim`'s IGMP API,
+  `/api/igmp/hosts`, `join`, `send` and `fault`, with no PIM neighbor
+  needed. Each host is an `IGMP::Host` on an address of its own. Its
+  packets go through an `AF_PACKET` socket per interface, measured:
+  a raw IP socket would fill in a source of 0.0.0.0, and would hear
+  a group only after the interface joined it.
