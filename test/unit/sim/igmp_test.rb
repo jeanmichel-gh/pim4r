@@ -335,6 +335,171 @@ class SimIgmp_Test < Test::Unit::TestCase
   end
 
   # IGMP goes to its interface's socket, PIM to the neighbor's.
+  # ---- POST /api/igmp/behave (IGMP::Behaviour)
+
+  def behave(body) = @sim.act('igmp_behave', body)
+
+  def behaviours = @sim.igmp_hosts[:behaviours]
+
+  # A host script changes the hosts given, until it stops: old_host's
+  # hosts speak v2, then v3 again.
+  def test_behave_host_script
+    hosts(2)
+    answer = behave('name' => 'old_host', 'hosts' => [H])
+    assert_equal({ behaviour: :old_host, description: 'a host speaks v2', rfc: 'RFC 9776 7.3.2, 8.13', hosts: 1 },
+                 answer.except(:expect))
+    assert_equal [2, 3], @sim.igmp_hosts[:hosts].map { _1[:compatibility] }
+    assert_equal [{ name: :old_host, hosts: [H] }], behaviours
+    assert_raise(Sim::Busy) { behave('name' => 'old_host') }
+    join('group' => G, 'hosts' => [H])
+    assert_equal [IGMP::Report, 2, G], [sent.last[4].class, sent.last[4].version, sent.last[1]]
+    assert_equal({ stopped: :old_host }, behave('name' => 'old_host', 'stop' => true))
+    assert_equal [3, 3], @sim.igmp_hosts[:hosts].map { _1[:compatibility] }
+    assert_empty behaviours
+    e = @sim.events_since({})[:events].select { _1[:data].is_a?(Hash) && _1[:data][:event] == 'behave' }
+    assert_equal [%w[old_host start], %w[old_host stop]], e.map { _1[:data].values_at(:name, :state).map(&:to_s) }
+  end
+
+  # silent_leave: the group gone from the host, and not a packet sent.
+  def test_behave_silent_leave
+    hosts
+    join('group' => G)
+    run_for(5)
+    n = io.sent.size
+    behave('name' => 'silent_leave', 'group' => G)
+    run_for(300)
+    assert_equal n, io.sent.size
+    assert_empty @sim.igmp_hosts[:hosts].first[:groups]
+    assert_empty behaviours, 'done once its hosts forgot the group'
+  end
+
+  # A router script is a router at its address: it queries, the hosts
+  # here hear it and answer, and it hears them and what the wire brings.
+  def test_behave_router_script
+    hosts
+    join('group' => G)
+    run_for(5)
+    n = io.sent.size
+    behave('name' => 'lower_querier', 'interface' => 'e0', 'address' => '10.1.0.2')
+    src, dst, ttl, ra, q = sent(n).first
+    assert_equal ['10.1.0.2', '224.0.0.1', 1, true, IGMP::Query, :general], [src, dst, ttl, ra, q.class, q.kind]
+    run_for(10)
+    answer = sent(n).find { _1[0] == H }
+    assert_equal [[:is_ex, G, []]], records(answer[4]), "the host here answers the router script's Query"
+    assert_equal [{ name: :lower_querier, interface: 'e0', address: '10.1.0.2', querier: true, groups: [G] }], behaviours
+    @sim.receive_igmp('e0', ip(IGMP::Query.new(version: 3, max_resp: 10.0), src: '10.1.0.1', dst: '224.0.0.1'))
+    assert_false behaviours.first[:querier], 'a lower router heard on the wire'
+    assert_equal({ stopped: :lower_querier }, behave('name' => 'lower_querier', 'stop' => true))
+    assert_empty behaviours
+  end
+
+  # query_storm: a Group-and-Source-Specific Query every period, S set.
+  def test_behave_query_storm
+    behave('name' => 'query_storm', 'interface' => 'e0', 'address' => '10.1.0.2', 'group' => G,
+           'sources' => [S, '10.9.9.8'], 'suppress' => true, 'period' => 0.5)
+    run_for(1.0)
+    qs = sent.map { _1[4] }
+    assert_equal [[G, [S, '10.9.9.8'], true]] * 3, qs.map { [_1.group, _1.sources, _1.s?] }
+    assert_equal [G] * 3, sent.map { _1[1] }
+  end
+
+  # crowd: count hosts made on interface from address, each joined.
+  def test_behave_crowd
+    answer = behave('name' => 'crowd', 'interface' => 'e0', 'address' => '10.1.2.1', 'count' => 5, 'group' => G)
+    assert_equal 5, answer[:hosts]
+    assert_equal %w[10.1.2.1 10.1.2.2 10.1.2.3 10.1.2.4 10.1.2.5], @sim.igmp_hosts[:hosts].map { _1[:address] }
+    assert_equal [[[:to_ex, G, []]]] * 5, sent.map { records(_1[4]) }
+    assert_empty behaviours, 'the hosts made, the script is done'
+    assert_raise(Sim::Busy) { behave('name' => 'crowd', 'interface' => 'e0', 'address' => '10.1.2.5', 'count' => 2, 'group' => G) }
+  end
+
+  # churn: changes host by host, period apart, then done.
+  def test_behave_churn
+    hosts(3)
+    behave('name' => 'churn', 'count' => 2, 'changes' => 5, 'period' => 0.1)
+    assert_equal [{ name: :churn, hosts: [H, '10.1.0.21', '10.1.0.22'], changes: 1 }], behaviours
+    run_for(1.0)
+    assert_empty behaviours
+    groups = sent.flat_map { _1[4].records.map(&:group) }.uniq.sort
+    assert_empty groups - %w[239.100.0.1 239.100.0.2]
+  end
+
+  # Stopping IGMP ends the behaviours too: a router script's router
+  # stops.
+  def test_stop_ends_behaviours
+    behave('name' => 'lower_querier', 'interface' => 'e0', 'address' => '10.1.0.2')
+    @sim.act('stop', 'igmp' => true)
+    assert_empty behaviours
+    assert_nil @sim.next_due
+  end
+
+  # One address, one member: a router script's address is not a host's
+  # nor another router script's, and no host, nor crowd, takes it after.
+  def test_behave_one_address_one_member
+    behave('name' => 'lower_querier', 'interface' => 'e0', 'address' => '10.1.0.2')
+    assert_raise(Sim::Busy) { behave('name' => 'slow_querier', 'interface' => 'e1', 'address' => '10.1.0.2') }
+    assert_raise(Sim::Busy) { @sim.act('igmp_hosts', 'interface' => 'e1', 'address' => '10.1.0.1', 'count' => 2) }
+    assert_raise(Sim::Busy) { behave('name' => 'crowd', 'interface' => 'e1', 'address' => '10.1.0.2', 'count' => 1, 'group' => G) }
+    assert_empty @sim.igmp_hosts[:hosts]
+    assert_equal [:lower_querier], behaviours.map { _1[:name] }
+  end
+
+  # ssm_v2 takes no host already listening to its group: the script
+  # could not report it, nor give it back at its stop.
+  def test_behave_ssm_v2_on_a_member
+    hosts(2)
+    join('group' => '232.1.1.1', 'sources' => [S], 'hosts' => [H])
+    assert_raise(Sim::Refused) { behave('name' => 'ssm_v2', 'group' => '232.1.1.1') }
+    assert_empty behaviours
+    assert_equal [3, 3], @sim.igmp_hosts[:hosts].map { _1[:compatibility] }
+  end
+
+  # crowd's first Reports fail to go: its hosts stay, joined, and their
+  # retransmissions follow; the script is done all the same, so another
+  # crowd can start.
+  def test_behave_crowd_when_a_send_fails
+    hosts
+    io.fail_once = Errno::ENETDOWN.new('veth0')
+    assert_raise(Errno::ENETDOWN) do
+      behave('name' => 'crowd', 'interface' => 'e0', 'address' => '10.1.2.1', 'count' => 3, 'group' => G)
+    end
+    assert_empty behaviours
+    assert_equal 4, @sim.igmp_hosts[:hosts].size
+    run_for(2.0)
+    assert_equal %w[10.1.2.1 10.1.2.2 10.1.2.3], sent.map(&:first).uniq.sort
+    behave('name' => 'crowd', 'interface' => 'e0', 'address' => '10.1.3.1', 'count' => 1, 'group' => G)
+  end
+
+  # One script at a time sets a host's version: old_host, old_v1_host
+  # and ssm_v2 take no host another of them holds; on other hosts they
+  # run side by side, and each stop gives back its own.
+  def test_behave_one_version_script_a_host
+    hosts(3)
+    behave('name' => 'old_host', 'hosts' => [H])
+    e = assert_raise(Sim::Busy) { behave('name' => 'old_v1_host', 'hosts' => [H, '10.1.0.21']) }
+    assert_equal "#{H}: its version is old_host's", e.message
+    assert_raise(Sim::Busy) { behave('name' => 'ssm_v2', 'group' => '232.1.1.1') }
+    behave('name' => 'old_v1_host', 'hosts' => ['10.1.0.21'])
+    behave('name' => 'ssm_v2', 'group' => '232.1.1.1', 'hosts' => ['10.1.0.22'])
+    assert_equal [2, 1, 2], @sim.igmp_hosts[:hosts].map { _1[:compatibility] }
+    behave('name' => 'old_v1_host', 'stop' => true)
+    assert_equal [2, 3, 2], @sim.igmp_hosts[:hosts].map { _1[:compatibility] }, "old_host's host keeps v2"
+  end
+
+  def test_behave_refusals
+    refused = ->(body) { assert_raise(Sim::Refused, body.to_s) { behave(body) }.message }
+    assert_match(/unknown behaviour :nonesuch, one of silent_leave/, refused.call('name' => 'nonesuch'))
+    assert_equal 'no IGMP host: POST /api/igmp/hosts first', refused.call('name' => 'old_host')
+    assert_equal 'lower_querier needs interface and address', refused.call('name' => 'lower_querier')
+    assert_equal 'old_host is not running', refused.call('name' => 'old_host', 'stop' => true)
+    hosts
+    assert_equal "address: #{H} is a host here", refused.call('name' => 'lower_querier', 'interface' => 'e0', 'address' => H)
+    assert_equal 'silent_leave needs group', refused.call('name' => 'silent_leave')
+    assert_match(/ssm_v2: 239.1.1.1 is not in the SSM range/, refused.call('name' => 'ssm_v2', 'group' => G))
+    assert_match(/igmp_behave takes name, stop, hosts/, refused.call('name' => 'old_host', 'nonesuch' => 1))
+    assert_match(/period: -1 is not/, refused.call('name' => 'churn', 'period' => -1))
+  end
+
   def test_each_to_its_socket
     @sim.act('neighbor', 'interface' => 'e0', 'address' => '10.1.0.9')
     pim = @pim_ios.last.sent.size
@@ -349,6 +514,13 @@ class SimIgmp_Test < Test::Unit::TestCase
     assert_equal IGMP::Fault.names, c.map { _1[:name] }
     assert_equal({ name: :zero_source, finding: :zero_source, description: 'a v3 Report from 0.0.0.0', action: :accept,
                    rfc: 'RFC 9776 4.2.14, 9.2, 9.3', receiver: :router }, c.find { _1[:name] == :zero_source })
+    b = @sim.catalog[:igmp_behaviours]
+    assert_equal IGMP::Behaviour.names, b.map { _1[:name] }
+    assert_equal({ name: :query_storm, role: :router, description: IGMP::Behaviour.new(:query_storm, address: R, group: G, sources: [S]).description,
+                   needs: %i[interface address group sources], takes: %i[suppress period] },
+                 b.find { _1[:name] == :query_storm }.except(:expect, :rfc))
+    assert_equal({ needs: %i[group], takes: %i[hosts] }, b.find { _1[:name] == :silent_leave }.slice(:needs, :takes))
+    assert_equal({ needs: %i[interface address group], takes: %i[count] }, b.find { _1[:name] == :crowd }.slice(:needs, :takes))
   end
 
   def test_refusals

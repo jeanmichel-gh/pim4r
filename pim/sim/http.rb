@@ -70,7 +70,7 @@ module PIM
                   '/api/behave' => 'behave', '/api/join' => 'join', '/api/register' => 'register',
                   '/api/bsr' => 'bsr', '/api/stop' => 'stop', '/api/igmp/hosts' => 'igmp_hosts',
                   '/api/igmp/join' => 'igmp_join', '/api/igmp/send' => 'igmp_send',
-                  '/api/igmp/fault' => 'igmp_fault' }.freeze
+                  '/api/igmp/fault' => 'igmp_fault', '/api/igmp/behave' => 'igmp_behave' }.freeze
       REASONS = { 200 => 'OK', 400 => 'Bad Request', 403 => 'Forbidden', 404 => 'Not Found',
                   405 => 'Method Not Allowed', 409 => 'Conflict', 413 => 'Payload Too Large',
                   500 => 'Internal Server Error' }.freeze

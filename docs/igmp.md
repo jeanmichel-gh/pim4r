@@ -293,8 +293,36 @@ over real sockets, is the IGMP section of `docs/fault-matrix.md`
 its own, and sends any IGMP packet or catalog entry whole, its IP
 header included: `/api/igmp/hosts`, `join`, `send` and `fault`
 (`docs/sim.md`, "IGMP"). It is step 4b; step 4c, the fault matrix
-against `pim4rd`, sends each catalog entry with it, and the behaviours
-come next.
+against `pim4rd`, sends each catalog entry with it. Step 4d runs the
+behaviours below, `/api/igmp/behave`.
+
+## Behaviours
+
+`IGMP::Behaviour` (`igmp/behaviour.rb`) is what one packet cannot show:
+hosts or routers that misbehave over time (routescope
+`docs/design/igmp.md`'s table). A host script changes `IGMP::Host`s that
+its runner goes on running; a router script is an `IGMP::Router` of its
+own at its address, or a storm of Queries. Each answers what it does,
+what the RFCs expect of the router under test, and the sections.
+
+| Name | What it does | What the router under test does |
+| --- | --- | --- |
+| `silent_leave` | a host forgets a group without a word | the group goes one Group Membership Interval, 270 s, after its last Report (8.4) |
+| `old_host` | hosts speak v2 | the group goes to v2 mode, and back to v3 260 s after the last v2 Report (7.3.2, 8.13) |
+| `ssm_v2` | a v2 Report for an SSM group | ignored (RFC 4604 3.5) |
+| `lower_querier` | a lower router queries | it is querier; ours sends no General Query until 255 s after its last, then one at once (6.6.2) |
+| `old_querier` | a lower router queries in v2 | the same, with a version warning at most once a minute; ours stays v3, and queries v3 again (7.3.1) |
+| `query_storm` | Group-and-Source-Specific Queries every period | with S clear, the listed sources fall to the Last Member Query Time and go unless reported; with S set, no timer changes (4.1.5, 6.6.1) |
+| `slow_querier` | a lower router with a QRV of 3 and a QQI of 60 s | both adopted: a GMI of 200 s, an Other Querier Present Interval of 185 s, an LMQT of 3 s; a QQIC of 0 brings 125 s back (4.1.6, 4.1.7) |
+| `old_v1_host` | hosts speak v1 | v1 mode, in which a Leave is ignored, until 260 s after the last v1 Report (Table 12) |
+| `churn` | hosts join and leave many groups fast | every change reaches PIM; the state is a slow run's |
+| `crowd` | up to 1000 hosts, each joined | the group table holds; each host answers within the Max Resp Time |
+
+For them `IGMP::Host` gained two things. `version:` (3 by default) is
+the newest IGMP the host speaks, and `speak(version, now:)` changes it:
+its mode is the older of that and its queriers' (Table 11), so an RFC
+2236 host stays in v2 whatever it hears. `forget(group)` drops a group
+and what was pending for it, sending nothing.
 
 ## Tests
 
@@ -313,8 +341,17 @@ come next.
   and merging, 5.2's five rules, Table 5, 3.2's example, 4.2.17's split
   and cut records, and the older modes: a v2 General Query moves the
   host for 260 s whatever its Max Response Time, a v2 Group Specific
-  Query does not, and the 10 s window.
+  Query does not, and the 10 s window; a v2 and a v1 host, `speak` and
+  `forget`.
 - `test/unit/igmp/timers_test.rb`: section 8's formulas.
+- `test/unit/igmp/behaviour_test.rb`: each script's members and what
+  they send, and when each is done.
+- `test/functional/igmp_behaviour_test.rb`: each behaviour against an
+  `IGMP::Router` on a LAN in memory, the table's last column with
+  RFC 9776's defaults, each time read either side of its bound. In
+  `churn`, 60 changes 0.05 s or 20 s apart leave the same groups, which
+  the router's membership news, replayed, also give. In `crowd`, 1000
+  hosts answer one General Query within its 10 s.
 - `test/functional/igmp_lan_test.rb`: two routers and two to five hosts
   on a LAN in memory, 40 seeds of random joins and leaves. Right after
   them, every source a host wants is suggested; once quiet, exactly

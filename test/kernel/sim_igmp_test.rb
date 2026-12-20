@@ -31,13 +31,16 @@ require_relative '../interop/pim4rds'
 # hosts' addresses are on the LAN's subnet but on no interface, as a
 # lab's thousand receivers would be. Root, no FRR.
 #
-#   p veth0 10.1.0.1 (pim4rd, IGMP) -- veth0 10.1.0.9 s (pim4r-sim, hosts .20 up)
+#   p veth0 10.1.0.5 (pim4rd, IGMP) -- veth0 10.1.0.9 s (pim4r-sim, hosts .20 up)
+#
+# pim4rd is .5, so a router script of the sim's at .2 is lower.
 #
 #   sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/sim_igmp_test.rb
 class KernelSimIgmp_Test < Test::Unit::TestCase
   include Pim4rds
 
-  R = '10.1.0.1'
+  R = '10.1.0.5'
+  LOWER = '10.1.0.2'
   ME = '10.1.0.9'
   H = '10.1.0.20'
   H2 = '10.1.0.21'
@@ -96,6 +99,7 @@ class KernelSimIgmp_Test < Test::Unit::TestCase
   end
 
   def group(address) = @client.call('show.igmp_groups', 'group' => address).first
+  def interface = @client.call('show.igmp_interfaces', 'interface' => 'veth0').first
   def stats = @client.call('show.igmp_stats').first
 
   # Two hosts join; one leaves, and pim4rd's Group-Specific Query is
@@ -161,4 +165,48 @@ class KernelSimIgmp_Test < Test::Unit::TestCase
     assert_equal({ 'stopped' => { 'igmp' => 2 } }, sim('/api/stop', igmp: true))
     wait_for(6, "#{G} gone") { group(G).nil? }
   end
+
+  # ---- behaviours (step 4d, docs/sim.md, "igmp/behave")
+
+  # lower_querier: the sim's router at .2 queries; pim4rd hears it and
+  # is querier no more. Stopped, the router's Queries end; pim4rd waits
+  # out its Other Querier Present Interval, which this test does not.
+  def test_behave_lower_querier
+    wait_for(5, 'pim4rd querier') { interface['i_am_querier'] }
+    sim('/api/igmp/behave', name: 'lower_querier', interface: 'veth0', address: LOWER)
+    i = wait_for(5, "#{LOWER} querier") { (i = interface)['querier'] == LOWER && i }
+    assert_false i['i_am_querier']
+    assert_operator i['other_querier_expires_in'], :>, 200
+    sim('/api/igmp/join', group: G)
+    wait_for(5, "#{G} learned while not querier") { group(G) }
+    # The lower, it stays querier; it heard the sim's hosts, and the
+    # kernel of pim4rd's namespace answer its Query with the link-local
+    # groups pim4rd joined, which an IGMP::Router keeps (pim4rd leaves
+    # 224.0.0.0/24 out of PIM, not out of IGMP).
+    b = sim('/api/igmp/hosts')['behaviours'].first
+    assert_equal ['lower_querier', true], b.values_at('name', 'querier')
+    assert_include b['groups'], G
+    assert_equal({ 'stopped' => 'lower_querier' }, sim('/api/igmp/behave', name: 'lower_querier', stop: true))
+  end
+
+  # old_host: the sim's hosts speak v2; pim4rd's group goes to v2 mode.
+  # Stopped, they speak v3 again.
+  def test_behave_old_host
+    sim('/api/igmp/behave', name: 'old_host')
+    sim('/api/igmp/join', group: G)
+    g = wait_for(5, "#{G} learned") { group(G) }
+    assert_equal 2, g['compatibility']
+    sim('/api/igmp/behave', name: 'old_host', stop: true)
+    assert_equal [3, 3], sim('/api/igmp/hosts')['hosts'].map { _1['compatibility'] }
+  end
+
+  # ssm_v2: a v2 Report for an SSM group, which pim4rd ignores (RFC 4604
+  # 3.5).
+  def test_behave_ssm_v2
+    sim('/api/igmp/behave', name: 'ssm_v2', group: '232.1.1.1', hosts: [H])
+    wait_for(5, "pim4rd's v2 Report") { stats['received'].fetch('v2 report', 0) >= 1 }
+    sleep 0.5
+    assert_nil group('232.1.1.1'), diagnostics
+  end
+
 end
