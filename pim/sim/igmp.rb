@@ -216,8 +216,7 @@ module PIM
         first = IPAddr.new(ipv4(b, 'address'))
         count = b.key?('count') ? number(b, 'count', 1..MAX_HOSTS) : 1
         addresses = Array.new(count) { IPAddr.new(first.to_i + _1, Socket::AF_INET).to_s }
-        taken = addresses.select { @igmp[:hosts].key?(_1) }
-        raise Busy, "#{taken.join(', ')} already a host" unless taken.empty?
+        igmp_unowned(addresses)
         raise Refused, "#{@igmp[:hosts].size + count} hosts: at most #{MAX_HOSTS}" if @igmp[:hosts].size + count > MAX_HOSTS
 
         igmp_open(interface)
@@ -339,7 +338,11 @@ module PIM
 
           interface = text(b, 'interface')
           opts[:address] = ipv4(b, 'address')
-          raise Refused, "address: #{opts[:address]} is a host here" if router && @igmp[:hosts].key?(opts[:address])
+          if router
+            raise Refused, "address: #{opts[:address]} is a host here" if @igmp[:hosts].key?(opts[:address])
+
+            igmp_unowned([opts[:address]])
+          end
         else
           opts[:hosts] = igmp_chosen(b).map { _1[:host] }
         end
@@ -358,16 +361,20 @@ module PIM
         r = { name: name, behaviour: beh, interface: interface }
         @igmp[:behaviours][name] = r
         @events.publish(:igmp, "behaviour #{name}: #{beh.description}", data: { event: 'behave', name: name, state: 'start' })
-        @sockets.act(igmp_acts(r, beh.start(now)))
-        igmp_done(r) if beh.done?
+        begin
+          @sockets.act(igmp_acts(r, beh.start(now)))
+        ensure
+          # A send that failed leaves crowd's hosts here, joined, their
+          # retransmissions to follow; the script is done all the same.
+          igmp_done(r) if beh.done?
+        end
         answer = { behaviour: name, description: beh.description, expect: beh.expect, rfc: beh.rfc }
         router ? answer.merge(interface: interface, address: beh.address) : answer.merge(hosts: beh.hosts.size)
       end
 
       # crowd's hosts, made here on interface, as igmp_hosts makes them.
       def igmp_crowd(interface, hosts)
-        taken = hosts.map(&:address).select { @igmp[:hosts].key?(_1) }
-        raise Busy, "#{taken.join(', ')} already a host" unless taken.empty?
+        igmp_unowned(hosts.map(&:address))
         raise Refused, "#{@igmp[:hosts].size + hosts.size} hosts: at most #{MAX_HOSTS}" if @igmp[:hosts].size + hosts.size > MAX_HOSTS
 
         igmp_open(interface)
@@ -399,13 +406,12 @@ module PIM
 
       # ---- what goes out
 
-      # A behaviour's Acts: a host's actions as igmp_out sends them; a
-      # router script's, from its address on its interface.
+      # A behaviour's Acts: a router script's from its address on its
+      # interface; a host script's as igmp_out sends its hosts'.
       def igmp_acts(r, acts)
-        acts.flat_map do |a|
-          h = @igmp[:hosts][a.address]
-          h ? igmp_out(h, a.actions) : igmp_router_out(r, a.actions)
-        end
+        return acts.flat_map { igmp_router_out(r, _1.actions) } if r[:behaviour].role == :router
+
+        acts.flat_map { |a| (h = @igmp[:hosts][a.address]) ? igmp_out(h, a.actions) : [] }
       end
 
       # A router script's actions: each Send its packet, TTL 1 with the
@@ -464,6 +470,18 @@ module PIM
 
       def igmp_routers_on(interface)
         @igmp[:behaviours].each_value.select { _1[:interface] == interface && _1[:behaviour].router }
+      end
+
+      # Each address is one member here: a host's, or a router script's.
+      def igmp_unowned(addresses)
+        hosts = addresses.select { @igmp[:hosts].key?(_1) }
+        raise Busy, "#{hosts.join(', ')} already a host" unless hosts.empty?
+
+        routers = @igmp[:behaviours].each_value.filter_map do |r|
+          b = r[:behaviour]
+          "#{b.address} is #{r[:name]}'s" if b.role == :router && addresses.include?(b.address)
+        end
+        raise Busy, "#{routers.join(', ')}: a router script's address" unless routers.empty?
       end
 
       # A host here, or a router script's address: its own packets.

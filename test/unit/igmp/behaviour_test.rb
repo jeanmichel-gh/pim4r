@@ -74,6 +74,10 @@ class IgmpBehaviour_Test < Test::Unit::TestCase
     acts = Behaviour.new(:ssm_v2, hosts: h, group: SSM_G).start(0.0)
     assert_equal [['10.0.0.20', Report, 2, SSM_G, SSM_G]], sends(acts).map { |a, m, d| [a, m.class, m.version, m.group, d] }
     assert_raise(ArgumentError) { Behaviour.new(:ssm_v2, hosts: h, group: G) }
+    member = hosts(1, 30)
+    member.first.listen(SSM_G, :include, ['10.9.9.9'], now: 0.0)
+    e = assert_raise(ArgumentError) { Behaviour.new(:ssm_v2, hosts: member, group: SSM_G) }
+    assert_equal 'ssm_v2: 10.0.0.30 already listens to 232.1.1.1', e.message
     b = Behaviour.new(:ssm_v2, hosts: hosts(1), group: SSM_G)
     b.start(0.0)
     assert_empty sends(b.stop(1.0)), 'stopped: the group forgotten, v3 again'

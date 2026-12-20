@@ -433,6 +433,43 @@ class SimIgmp_Test < Test::Unit::TestCase
     assert_nil @sim.next_due
   end
 
+  # One address, one member: a router script's address is not a host's
+  # nor another router script's, and no host, nor crowd, takes it after.
+  def test_behave_one_address_one_member
+    behave('name' => 'lower_querier', 'interface' => 'e0', 'address' => '10.1.0.2')
+    assert_raise(Sim::Busy) { behave('name' => 'slow_querier', 'interface' => 'e1', 'address' => '10.1.0.2') }
+    assert_raise(Sim::Busy) { @sim.act('igmp_hosts', 'interface' => 'e1', 'address' => '10.1.0.1', 'count' => 2) }
+    assert_raise(Sim::Busy) { behave('name' => 'crowd', 'interface' => 'e1', 'address' => '10.1.0.2', 'count' => 1, 'group' => G) }
+    assert_empty @sim.igmp_hosts[:hosts]
+    assert_equal [:lower_querier], behaviours.map { _1[:name] }
+  end
+
+  # ssm_v2 takes no host already listening to its group: the script
+  # could not report it, nor give it back at its stop.
+  def test_behave_ssm_v2_on_a_member
+    hosts(2)
+    join('group' => '232.1.1.1', 'sources' => [S], 'hosts' => [H])
+    assert_raise(Sim::Refused) { behave('name' => 'ssm_v2', 'group' => '232.1.1.1') }
+    assert_empty behaviours
+    assert_equal [3, 3], @sim.igmp_hosts[:hosts].map { _1[:compatibility] }
+  end
+
+  # crowd's first Reports fail to go: its hosts stay, joined, and their
+  # retransmissions follow; the script is done all the same, so another
+  # crowd can start.
+  def test_behave_crowd_when_a_send_fails
+    hosts
+    io.fail_once = Errno::ENETDOWN.new('veth0')
+    assert_raise(Errno::ENETDOWN) do
+      behave('name' => 'crowd', 'interface' => 'e0', 'address' => '10.1.2.1', 'count' => 3, 'group' => G)
+    end
+    assert_empty behaviours
+    assert_equal 4, @sim.igmp_hosts[:hosts].size
+    run_for(2.0)
+    assert_equal %w[10.1.2.1 10.1.2.2 10.1.2.3], sent.map(&:first).uniq.sort
+    behave('name' => 'crowd', 'interface' => 'e0', 'address' => '10.1.3.1', 'count' => 1, 'group' => G)
+  end
+
   def test_behave_refusals
     refused = ->(body) { assert_raise(Sim::Refused, body.to_s) { behave(body) }.message }
     assert_match(/unknown behaviour :nonesuch, one of silent_leave/, refused.call('name' => 'nonesuch'))

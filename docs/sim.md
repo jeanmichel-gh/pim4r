@@ -223,13 +223,17 @@ with the keys the catalog's `igmp_behaviours` gives for it: those it
 - A host script runs on the hosts here, `hosts` picking them, every
   host by default: `silent_leave` (`group`) forgets the group without a
   word; `old_host` and `old_v1_host` speak v2 or v1; `ssm_v2` (`group`
-  in 232.0.0.0/8) sends a v2 Report for it; `churn` changes groups
+  in 232.0.0.0/8) sends a v2 Report for it, and takes no host already
+  listening to that group, since its stop forgets it; `churn` changes groups
   fast: `changes` (100) joins or leaves of `count` (10) groups from
   239.100.0.1, `period` (0.1 s) apart.
 - `crowd` makes `count` (1000) hosts from `address` on `interface`,
-  each joined to `group`, as `igmp/hosts` and `igmp/join` would.
-- A router script is a router at `address` on `interface`, which must
-  not be a host here: `lower_querier` queries in v3, `old_querier` in
+  each joined to `group`, as `igmp/hosts` and `igmp/join` would. If
+  their first Reports fail to go, the action answers the error, the
+  hosts stay, joined, and their retransmissions follow.
+- A router script is a router at `address` on `interface`. An address
+  is one member here: no router script takes a host's or another router
+  script's, and no host, nor `crowd`, a router script's (409): `lower_querier` queries in v3, `old_querier` in
   v2, `slow_querier` with a QRV of 3 and a QQI of 60 s. `query_storm`
   sends a Group-and-Source-Specific Query for `group` and `sources`
   every `period` (1 s), with the S flag if `suppress`.

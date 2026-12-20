@@ -189,6 +189,11 @@ module IGMP
       case @name
       when :ssm_v2
         raise ArgumentError, "ssm_v2: #{@group} is not in the SSM range, #{SSM}/8" unless SSM.include?(IPAddr.new(@group))
+
+        # Its Report is a join's, and its stop forgets the group: a host
+        # already listening would send none, and lose its own at the stop.
+        member = @hosts.find { _1.record(@group) }
+        raise ArgumentError, "ssm_v2: #{member.address} already listens to #{@group}" if member
       when :crowd
         n = count || MAX_CROWD
         raise ArgumentError, "crowd: count #{n} is not 1 to #{MAX_CROWD}" unless n.is_a?(Integer) && n.between?(1, MAX_CROWD)
