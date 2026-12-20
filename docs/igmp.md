@@ -357,7 +357,36 @@ and what was pending for it, sending nothing.
   them, every source a host wants is suggested; once quiet, exactly
   those. Extra forwarding may last up to a GMI: an IS_EX that answers a
   Query gives a source no host has named before the GMI (Table 8's last
-  row, Appendix A).
+  row, Appendix A). The same again with losses below the robustness:
+  of each retransmission train (a host's filter-mode change for a
+  group, or each source of its ALLOW and BLOCK records; a router's
+  Group Specific Queries for a group, or each source of its
+  Group-and-Source Specific ones), one message in two is lost, but
+  never two in a row. Both checks hold on 300 seeds, with 2317 messages
+  lost; with two in a row allowed, the first fails on seed 2.
+- `test/functional/igmp_receivers_test.rb`: IGMP's routers and hosts on
+  `Net`, each membership change given to the router's `PIM::Tree` as
+  `pim4rd` gives it (`Core.local_membership`), with data forwarded.
+  Every packet sent during an assert election reaches the receiver LAN,
+  copies allowed; once it is settled, each packet is followed one by
+  one: once onto the LAN through the router expected, and once
+  delivered, or never for a source nobody there wants.
+  - A receiver LAN where IGMP's querier, PIM's DR and the assert winner
+    are three routers: the winner forwards to the hosts as a
+    non-querier, by its AssertWinner and IGMP's state (RFC 7761 4.1.6),
+    and goes on once the downstream router's receiver leaves; the DR,
+    the loser, forwards nothing. With a non-querier ignoring IGMP, the
+    hosts lose their traffic there.
+  - The same LAN with the DR as winner: it forwards for the hosts and
+    for the downstream router, whose Joins move to it.
+  - A LAN whose (*,G) and (S1,G) assert winners are two routers, the
+    (S1,G) one winning on the SPT over the other's RP tree (4.6.3). A
+    host in EXCLUDE mode wanting S1, excluding S2, S3 unlisted: S1 comes
+    through the (S1,G) winner, S3 through the (*,G) winner, S2 through
+    neither. Two hosts, INCLUDE {S1} and EXCLUDE {S1}: S1 comes through
+    the (S1,G) winner, S2 and S3, which the second wants, through the
+    (*,G) winner. With IGMP's exclusions dropped,
+    S2 comes through the (*,G) winner and the test fails.
 - `test/unit/daemon/core_igmp_test.rb`: IGMP in `Core` on a manual
   clock: the first General Query, a Report to a Join upstream, a BLOCK
   asked then pruned, EXCLUDE mode, its own packets, findings, the
