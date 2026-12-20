@@ -21,6 +21,7 @@
 #++
 
 require 'test/unit'
+require 'net/http'
 require 'pim/sim/http'
 require 'pim/runtime/clock'
 require_relative 'sim_io'
@@ -127,6 +128,37 @@ class SimHttp_Test < Test::Unit::TestCase
     assert_equal 400, @http.handle('POST', '/api/neighbor', POST, '{"interface":"e0","address":"10.1.0.9","colour":1}')[0]
     assert_equal 400, @http.handle('POST', '/api/fault', POST, '{"case":"bad_version","to":"10.1.0.1"}')[0], 'no neighbor'
     assert_equal 400, @http.handle('GET', '/api/events?since=x')[0]
+  end
+
+  # An action only from the loopback: on another bind, reads answer any
+  # address and actions are refused, so no one on the segment drives the
+  # lab's injector.
+  def test_actions_only_from_the_loopback
+    s, a = @http.handle('POST', '/api/neighbor', POST, NEIGHBOR, peer: '10.0.0.5')
+    assert_equal [403, 'an action is taken from the loopback only, not from 10.0.0.5: reach pim4r-sim with docker exec'],
+                 [s, a[:error]]
+    assert_equal 403, @http.handle('POST', '/api/igmp/send', POST, '{}', peer: 'fe80::1')[0]
+    assert_equal 200, @http.handle('GET', '/api/status', {}, '', peer: '10.0.0.5')[0]
+    %w[127.0.0.1 127.0.0.2 ::1 ::ffff:127.0.0.1].each do |peer|
+      assert_equal 200, @http.handle('POST', '/api/stop', POST, '', peer: peer)[0], peer
+    end
+    assert_equal 'loopback', @http.index[1][:actions_from]
+  end
+
+  # On a bind of every address, a request from this machine's own
+  # address on the segment arrives from it, not from the loopback.
+  def test_a_socket_from_another_address
+    addr = Socket.ip_address_list.find { _1.ipv4? && !_1.ipv4_loopback? }&.ip_address
+    omit 'no IPv4 address but the loopback' unless addr
+    http = Sim::Http.new(@http.injector, bind: '0.0.0.0', port: 0).start
+    ask = lambda do |host, method, path|
+      Net::HTTP.start(host, http.port) { |h| h.send_request(method, path, method == 'POST' ? '{}' : nil, 'X-PIM4R' => 'routescope') }
+    end
+    assert_equal '403', ask.call(addr, 'POST', '/api/stop').code
+    assert_equal '200', ask.call(addr, 'GET', '/api/status').code
+    assert_equal '200', ask.call('127.0.0.1', 'POST', '/api/stop').code
+  ensure
+    http&.stop
   end
 
   def test_address

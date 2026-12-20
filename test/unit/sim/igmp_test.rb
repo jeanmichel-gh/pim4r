@@ -40,6 +40,9 @@ class SimIgmp_Test < Test::Unit::TestCase
   class FakeIgmpIo
     attr_reader :interface, :sent, :closed
 
+    # fail: an error each send raises, as an interface gone down.
+    attr_accessor :fail
+
     def initialize(interface:, push:)
       @interface = interface
       @push = push
@@ -48,7 +51,13 @@ class SimIgmp_Test < Test::Unit::TestCase
     end
 
     def start = self
-    def act(outs) = @sent.concat(outs.map(&:packet))
+
+    def act(outs)
+      raise @fail if @fail && !outs.empty?
+
+      @sent.concat(outs.map(&:packet))
+    end
+
     def close = @closed = true
   end
 
@@ -77,6 +86,17 @@ class SimIgmp_Test < Test::Unit::TestCase
       [IPAddr.ntop(p.byteslice(12, 4)), IPAddr.ntop(p.byteslice(16, 4)), p.getbyte(8),
        p.byteslice(20, 4) == ROUTER_ALERT && ihl == 24, IGMP::Message.new(p.byteslice(ihl..))]
     end
+  end
+
+  # Each timer due by now + seconds, in its turn, as the Runner runs
+  # them.
+  def run_for(seconds)
+    stop = @clock.now + seconds
+    while (due = @sim.next_due) && due <= stop
+      @clock.advance(due - @clock.now)
+      runner(@sim.tick)
+    end
+    @clock.advance(stop - @clock.now)
   end
 
   def records(m) = m.records.map { [_1.type, _1.group, _1.sources] }
@@ -225,6 +245,56 @@ class SimIgmp_Test < Test::Unit::TestCase
     join('group' => G)
     @sim.stop
     assert_true io.closed
+  end
+
+  # A Leave that cannot be sent, an interface gone down, stops neither
+  # the other hosts' Leaves nor the sockets' close: each host is gone,
+  # and an event says which Leave was not sent.
+  def test_stop_when_a_send_fails
+    hosts(2)
+    @sim.act('igmp_hosts', 'interface' => 'e1', 'address' => '10.2.0.20')
+    join('group' => G)
+    e0, e1 = @igmp_ios
+    n = e1.sent.size
+    e0.fail = Errno::ENETDOWN.new('sendto')
+    assert_nothing_raised { assert_equal({ stopped: { igmp: 3 } }, @sim.act('stop', 'igmp' => true)) }
+    assert_equal 1, e1.sent.size - n, 'the host on e1 left'
+    assert_equal [true, true], [e0.closed, e1.closed]
+    assert_empty @sim.igmp_hosts[:hosts]
+    assert_nil @sim.next_due
+    notes = @sim.events_since({})[:events].select { _1.dig(:data, :event) == 'leave_not_sent' }.map { _1[:message] }
+    assert_equal ["host #{H}: its leave of #{G} not sent: Network is down - sendto",
+                  "host 10.1.0.21: its leave of #{G} not sent: Network is down - sendto"], notes
+    hosts
+    join('group' => G)
+    @igmp_ios.last.fail = IOError.new('closed stream')
+    assert_nothing_raised { @sim.stop }
+    assert_true @igmp_ios.last.closed
+  end
+
+  # A v1 or v2 Report one host sends, the others on its interface hear,
+  # as on the LAN (RFC 2236 3): the first to answer a Query suppresses
+  # the others' Reports, and the one suppressed reported last no more,
+  # so its leave sends no Leave. A v3 host is never suppressed (RFC 9776
+  # 7.2.2): test_join_any_source sends every retransmission.
+  def test_legacy_reports_heard_by_the_other_hosts
+    hosts(2)
+    @sim.receive_igmp('e0', ip(IGMP::Query.new(version: 2, max_resp: 10.0), src: R, dst: '224.0.0.1'))
+    join('group' => G)
+    assert_equal [[H, G], ['10.1.0.21', G]], sent.map { _1.first(2) }, 'each joins with a Report at once'
+    run_for(10.0)
+    assert_equal ['10.1.0.21'], sent(2).map(&:first), "one retransmission: #{H}'s was suppressed"
+    n = io.sent.size
+    @sim.receive_igmp('e0', ip(IGMP::Query.new(version: 2, max_resp: 10.0), src: R, dst: '224.0.0.1'))
+    run_for(10.0)
+    assert_equal 1, io.sent.size - n, 'one answer to the Query, the other suppressed'
+    last = sent(n).first[0]
+    other = ([H, '10.1.0.21'] - [last]).first
+    n = io.sent.size
+    join('group' => G, 'leave' => true, 'hosts' => [other])
+    assert_equal 0, io.sent.size - n, 'not the last to report: no Leave'
+    join('group' => G, 'leave' => true, 'hosts' => [last])
+    assert_equal [[last, '224.0.0.2', IGMP::Leave]], sent(n).map { [_1[0], _1[1], _1[4].class] }
   end
 
   # IGMP goes to its interface's socket, PIM to the neighbor's.

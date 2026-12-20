@@ -858,4 +858,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   needed. Each host is an `IGMP::Host` on an address of its own. Its
   packets go through an `AF_PACKET` socket per interface, measured:
   a raw IP socket would fill in a source of 0.0.0.0, and would hear
-  a group only after the interface joined it.
+  a group only after the interface joined it. Its review: a v1 or v2
+  Report of one host now reaches the other hosts, so they suppress
+  theirs; a stop finishes when a Leave cannot be sent; and every
+  action of the API is taken from the loopback only, whatever the
+  bind. ldp4r-sim, bfd4r-sim, eigrp4r-sim and rip4r-sim, whose API this
+  one copies, still take actions from any address they bind.

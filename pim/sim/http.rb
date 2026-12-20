@@ -20,6 +20,7 @@
 # along with PIM4R.  If not, see <http://www.gnu.org/licenses/>.
 #++
 
+require 'ipaddr'
 require 'json'
 require 'socket'
 require 'pim/sim/injector'
@@ -33,7 +34,13 @@ module PIM
     #
     # **It binds the loopback by default.** A lab reaches it with docker
     # exec; an injector any container on the segment could drive would
-    # leave a scenario's record of what happened incomplete.
+    # leave a scenario's record of what happened incomplete. **An action
+    # is taken from the loopback only, whatever the bind**: on another
+    # address (--api 0.0.0.0:8080) the reads answer anyone who reaches
+    # it, and a POST from any address but the loopback is refused, 403.
+    # The header is no guard against a client on the segment, since the
+    # index names it; nothing here authenticates one, so no action is
+    # offered to it.
     #
     # **A POST carries X-PIM4R: routescope**, so a page of another site
     # cannot send faults into a lab. **The header name is matched case
@@ -110,9 +117,10 @@ module PIM
         self
       end
 
-      # [status, answer] for one request; headers' names are lower case.
-      def handle(method, path, headers = {}, body = '')
-        dispatch(method, path, headers, body)
+      # [status, answer] for one request; headers' names are lower case,
+      # peer the client's address.
+      def handle(method, path, headers = {}, body = '', peer: '127.0.0.1')
+        dispatch(method, path, headers, body, peer)
       rescue Busy => e
         [409, { error: e.message }]
       rescue Refused, ArgumentError, KeyError, TypeError => e
@@ -124,7 +132,7 @@ module PIM
 
       def index
         [200, { pim4r: PIM::VERSION, api: VERSION, reads: READS.keys.sort, actions: ACTIONS.sort.to_h { |path, a| [path, Injector::ACTIONS.fetch(a)] },
-                post_header: "#{HEADER.upcase}: #{HEADER_VALUE}" }]
+                post_header: "#{HEADER.upcase}: #{HEADER_VALUE}", actions_from: 'loopback' }]
       end
 
       # pim4rd's api.info, with each path as a method, so routescope
@@ -138,7 +146,7 @@ module PIM
 
       private
 
-      def dispatch(method, path, headers, body)
+      def dispatch(method, path, headers, body, peer)
         route, query = path.to_s.split('?', 2)
         return index if ['/', '/api'].include?(route)
 
@@ -153,10 +161,22 @@ module PIM
         action = ACTIONS[route]
         return not_found(route) unless action
         return [405, { error: "#{route} is a #{'GET or a ' if READS.key?(route)}POST" }] unless method == 'POST'
+        unless loopback?(peer)
+          return [403, { error: "an action is taken from the loopback only, not from #{peer}: reach pim4r-sim with docker exec" }]
+        end
         return [403, { error: "a POST needs #{HEADER.upcase}: #{HEADER_VALUE}" }] unless headers[HEADER].to_s == HEADER_VALUE
 
         b = parse_body(body)
         [200, run { @injector.act(action, b) }]
+      end
+
+      # 127.0.0.0/8, ::1, and either as an IPv4-mapped IPv6 address.
+      def loopback?(peer)
+        a = IPAddr.new(peer.to_s)
+        a = a.native if a.ipv4_mapped?
+        a.loopback?
+      rescue IPAddr::Error
+        false
       end
 
       def answer(read, query)
@@ -226,7 +246,8 @@ module PIM
         method, path, headers = head
         len = headers['content-length'].to_i
         status, answer = if len > MAX_BODY then [413, { error: "a request body over #{MAX_BODY} octets" }]
-                         else handle(method, path, headers, len.positive? ? sock.read(len).to_s : '')
+                         else handle(method, path, headers, len.positive? ? sock.read(len).to_s : '',
+                                     peer: sock.remote_address.ip_address)
                          end
         respond(sock, status, answer)
       rescue Errno::ECONNRESET, Errno::EPIPE, IOError, EOFError

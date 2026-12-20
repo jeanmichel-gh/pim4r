@@ -90,17 +90,22 @@ module PIM
       end
 
       # Every host leaves its groups, its State-Change Reports sent once,
-      # and the interfaces' sockets close.
+      # and the interfaces' sockets close. A Leave is sent if it can be:
+      # one that fails, an interface gone down, is an event, and the
+      # other hosts still leave and the sockets still close.
       def igmp_stop
-        @igmp[:hosts].each_value do |h|
-          h[:host].state.each_key do |g|
-            igmp_io(h[:interface])&.act(igmp_out(h, h[:host].listen(g, :include, [], now: now)))
-          end
-        end
-        @igmp[:ios].each_value(&:close)
         n = @igmp[:hosts].size
-        igmp_reset
+        @igmp[:hosts].each_value do |h|
+          h[:host].state.keys.each { igmp_depart(h, _1) }
+        end
         n
+      ensure
+        @igmp[:ios].each_value do |io|
+          io.close
+        rescue StandardError
+          nil
+        end
+        igmp_reset
       end
 
       # ---- the API's read
@@ -238,17 +243,40 @@ module PIM
       # A host's actions: each Send its packet from the host, TTL 1 with
       # the Router Alert (RFC 9776 4); a change of mode, an event.
       def igmp_out(h, actions)
-        actions.filter_map do |a|
+        actions.flat_map do |a|
           case a
           when IGMP::Send
             @igmp[:sent][igmp_kind(a.message)] += 1
-            Out.new(h[:interface], IGMP::Fault.ip(a.message.encode, src: h[:host].address, dst: a.dst))
+            [Out.new(h[:interface], IGMP::Fault.ip(a.message.encode, src: h[:host].address, dst: a.dst)),
+             *igmp_heard(h, a.message)]
           when IGMP::Host::CompatibilityChange
             @events.publish(:igmp, "host #{h[:host].address}: #{a}",
                             data: { host: h[:host].address, event: 'compatibility', from: a.from, to: a.to })
-            nil
+            []
+          else []
           end
         end
+      end
+
+      # A v1 or v2 Report of one host, heard by the other hosts on its
+      # interface, as the LAN carries it to them (RFC 2236 3): the socket
+      # does not give back what it sent, and receive_igmp leaves out a
+      # host's own packets. A host takes no v3 Report (Host#receive), so
+      # a v3 Report is not given to them.
+      def igmp_heard(h, message)
+        return [] unless message.is_a?(IGMP::Report)
+
+        igmp_hosts_on(h[:interface]).flat_map do |o|
+          o.equal?(h) ? [] : igmp_out(o, o[:host].receive(message, src: h[:host].address, now: now))
+        end
+      end
+
+      # One host's leave of group, sent now if its socket can.
+      def igmp_depart(h, group)
+        igmp_io(h[:interface])&.act(igmp_out(h, h[:host].listen(group, :include, [], now: now)))
+      rescue StandardError => e
+        @events.publish(:igmp, "host #{h[:host].address}: its leave of #{group} not sent: #{e.message}",
+                        data: { host: h[:host].address, event: 'leave_not_sent', group: group, error: e.message })
       end
 
       def igmp_open(interface)

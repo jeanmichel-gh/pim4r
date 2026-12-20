@@ -35,14 +35,20 @@ program exits.
 ## The API
 
 Every POST needs the header `X-PIM4R: routescope`; without it the
-answer is 403. A body is a JSON object, and a key an action does not
+answer is 403. **An action is taken from the loopback only**, whatever
+the API binds: with `--api 0.0.0.0:8080` the reads answer anyone who
+reaches it, and a POST from another address is refused, 403. The
+header keeps a page of another site out; it is no guard against a
+client on the segment, since `GET /` names it, and nothing here
+authenticates one. A lab drives pim4r-sim with `docker exec`, so its
+client is on the loopback. A body is a JSON object, and a key an action does not
 take is refused by name. Answers are JSON. A request the caller can fix
 is 400, with `error`. A state that refuses it for now is 409: a second
 neighbor, or a script already running.
 
 | Method and path | What it does |
 | --- | --- |
-| `GET /` | the version, the header, the actions with their keys, the reads |
+| `GET /` | the version, the header, where actions come from (`loopback`), the actions with their keys, the reads |
 | `POST /api/neighbor` | starts the neighbor |
 | `POST /api/behave` | runs a script on the neighbor already running |
 | `POST /api/bsr` | starts the neighbor again as a candidate BSR or RP, or neither |
@@ -127,7 +133,10 @@ With no key, the whole neighbor: a candidate's withdrawal, Hellos with
 Holdtime 0, and its socket closed. With `script`, only the script, and
 the Core goes on. With `joins` or `registers`, only those kept. With
 `igmp`, only the IGMP hosts: each leaves its groups at once, and the
-IGMP sockets close. The program's own stop does that too.
+IGMP sockets close. The program's own stop does that too. A leave is
+sent if it can be: one the socket refuses, an interface gone down, is
+an `igmp` event with `event: leave_not_sent`, and the other hosts
+still leave and the sockets still close.
 
 ## IGMP
 
@@ -152,7 +161,14 @@ action on that interface. Measured on Linux 7.0 in two namespaces:
 
 What the hosts hear is checked as a host checks it (`Validation`, role
 `:host`); a Query to 224.0.0.2, for one, is dropped. A packet from one
-of its own hosts is not heard.
+of its own hosts is not heard from the socket, which does not give back
+what it sent. Instead a v1 or v2 Report of one host goes at once to the
+other hosts on its interface, as the LAN carries it (RFC 2236 3): the
+first to answer a Query suppresses the others' answers, and a host
+suppressed no longer reported last, so its leave sends no Leave. A v3
+Report is not given to them, since a host takes none (RFC 9776 7.2.2).
+A packet of `igmp/send` or `igmp/fault` is for the routers: the hosts
+here do not hear it.
 
 ### igmp/hosts
 
@@ -199,14 +215,16 @@ by kind. A host's change of mode is an event of kind `igmp`.
 ## Its tests
 
 - `test/unit/sim/`: the file, the program's options, the HTTP API and
-  each action and refusal, with the socket faked.
+  each action and refusal, with the socket faked; an action from an
+  address other than the loopback refused, over a real socket.
 - `test/functional/sim_test.rb`: the injector and a pim4rd Core on one
   LAN in memory, on a manual clock: each the neighbor of the other, a
   kept Join holding the Core's state, the RP stopping Registers, a
   fault's finding, `dr_grab` and a goodbye.
 - `test/unit/sim/igmp_test.rb`: the IGMP hosts, their Reports,
-  retransmissions and answers to Queries, the packets sent as given,
-  the catalog's entries, the stop, and each refusal, with the socket
+  retransmissions and answers to Queries, a v2 Report suppressing the
+  other hosts', the packets sent as given, the catalog's entries, the
+  stop, a stop whose sends fail, and each refusal, with the socket
   faked and the clock manual.
 - `test/kernel/sim_test.rb`: the program against `exe/pim4rd` over real
   sockets, each in a network namespace, driven over HTTP. Root.
