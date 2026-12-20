@@ -217,7 +217,9 @@ Measured on ospflab, Linux 7.0 and FRR 10.7.1, 2026-12-19:
 
 A non-querier ignores a Leave (RFC 2236 3), so the two "drops" rows
 show each side reading the other's specific Queries: without them the
-group would stay for the Group Membership Interval, 260 s.
+group would stay for the non-querier's Group Membership Interval. With
+`pim4rd`'s defaults that is 270 s, (2 x 125) + (2 x 10) (RFC 9776 8.4,
+`IGMP::Timers#group_membership_interval`), computed, not measured.
 
 FRR started after pim4rd missed pim4rd's first General Query and was
 querier too, until the next, 31.25 s later (8.6's Startup Query
