@@ -33,7 +33,7 @@ require 'igmp'
 # column can be run again without the other:
 #
 #   test/matrix/fault_matrix_test.rb   pim4rd's column, required (step 7b)
-#   FRR's pimd                         its column, step 10, not built
+#   test/matrix/fault_matrix_frr_test.rb   FRR's pimd's (step 10)
 #
 # IGMP's catalog, IGMP::Fault, has a section of its own (FaultMatrix::Igmp),
 # kept under "igmp" in the same file:
@@ -89,10 +89,103 @@ module FaultMatrix
              end
   end
 
-  def cell(e, out)
+  def cell(e, out, key = :pim4rd)
     return 'not measured' if out.nil?
 
-    agrees?(e, out) == false ? "**#{out}**" : out
+    agree(key, e, out) == false ? "**#{out}**" : out
+  end
+
+  def agree(key, e, out) = key == :frr ? frr_agrees?(e, out) : agrees?(e, out)
+
+  FRR_TEST = 'test/matrix/fault_matrix_frr_test.rb'
+  NOT_EXPECTED = 'not the outcome expected'
+  UNLIKE = "not pim4rd's outcome"
+
+  # A cell's state change and Register-Stop.
+  def effects(out) = [out.to_s.include?('state changed'), out.to_s.include?('Register-Stop sent')]
+
+  # What FRR did, as measured. FRR's pimd reports no findings: counted
+  # names the counters of `show ip pim interface traffic` that moved, one
+  # per kind of message it read or sent, and nothing counted is a
+  # message it dropped. Judged as agrees? judges pim4rd's, by the
+  # catalog's action, with nothing counted for discarded; an entry the
+  # RFC lets a receiver discard too (its escalate) may be. Another outcome
+  # is "not the outcome expected"; one the RFC allows, or leaves to the
+  # receiver, that is not pim4rd's is "not pim4rd's outcome".
+  def frr_outcome(e, pim4rd, counted:, changed:, register_stop:)
+    parts = [counted.empty? ? 'nothing counted' : "counted #{counted.join(', ')}"]
+    parts << (changed ? 'state changed' : 'state unchanged')
+    parts << 'Register-Stop sent' if register_stop
+    expected = frr_expected(e, counted.empty?, changed, register_stop)
+    if expected == false
+      parts << NOT_EXPECTED
+    elsif pim4rd && effects(pim4rd) != [changed, register_stop]
+      parts << UNLIKE
+    end
+    parts.join('; ')
+  end
+
+  # Does what FRR did meet entry e's action? nil for "record".
+  def frr_expected(e, discarded, changed, stop)
+    return nil unless WORDS.key?(e[:action])
+    return true if e[:escalate] == :discard && discarded && !changed && !stop
+
+    case e[:action]
+    when :discard then discarded && !changed && !stop
+    when :discard_silently then !changed && !stop
+    when :register_stop then stop
+    when :ignore_entry then !discarded && !changed
+    when :keep_first then !discarded
+    when :ignore, :accept then !discarded && (changed || stop)
+    end
+  end
+
+  # Does FRR's +out+ do what the RFC expects of entry +e+? nil when the
+  # RFC says nothing, or the cell was not measured.
+  def frr_agrees?(e, out)
+    return nil if out.nil? || out.start_with?('not run', 'not measured') || !WORDS.key?(e[:action])
+
+    !out.include?(NOT_EXPECTED)
+  end
+
+  # What FRR kept of a valid Join(*,G) beside an entry it drops whole.
+  def frr_beside(run)
+    beside = run['beside'] || {}
+    return [] if beside.empty?
+
+    lines = ['', "## A valid Join beside an entry FRR drops", '',
+             "Each entry whose action keeps the rest of the message, sent with a valid",
+             'Join(*,239.2.2.2) in the same Join/Prune, after the bad group and before',
+             "it; whether FRR's pimd made the Join's state.", '']
+    beside.each do |name, got|
+      lines << "- `#{name}`: after it, #{got['after'] ? 'kept' : '**lost**'}; before it, #{got['before'] ? 'kept' : '**lost**'}."
+    end
+    lines
+  end
+
+  # FRR's column in a run's summary: what that run measured, or why not.
+  def frr_summary(data, column:)
+    run = data['frr'] if column == 'success'
+    lines = ["## FRR's column of PIM's fault matrix", '']
+    if run
+      lines << "#{run_line(run, FRR_TEST)}." << ''
+      lines << '| Entry | FRR pimd |' << '| --- | --- |'
+      PIM::Fault.catalog.each { |e| lines << "| `#{e[:name]}` | #{cell(e, run.dig('cells', e[:name].to_s), :frr)} |" }
+      lines.concat(frr_beside(run))
+    else
+      lines << Igmp.unmeasured(column)
+    end
+    lines.join("\n") << "\n"
+  end
+
+  # What FRR's pimd logged at informational for each entry.
+  def frr_logged(run, heading = "## What FRR logged of PIM's catalog")
+    logged = run['logged'] || {}
+    return [] if logged.empty?
+
+    lines = ['', heading, '', "FRR's pimd, at informational, for each entry that it logged:", '']
+    logged.each { |name, said| lines << "- `#{name}`: #{said.map { "\"#{_1}\"" }.join('; ')}." }
+    lines
   end
 
   def load(path = DATA)
@@ -135,7 +228,7 @@ module FaultMatrix
     lines << '```'
     lines << ''
     lines << "- pim4rd: #{data['pim4rd'] ? run_line(data['pim4rd'], 'test/matrix/fault_matrix_test.rb') : 'not run'}."
-    lines << "- FRR pimd: #{data['frr'] ? run_line(data['frr'], 'step 10') : 'not run; step 10'}."
+    lines << "- FRR pimd: #{data['frr'] ? run_line(data['frr'], FRR_TEST) : 'not run; step 10'}."
     lines << ''
     lines << 'pim4r-sim (`docs/sim.md`) and the receiver run in two network'
     lines << 'namespaces joined by a veth pair. The receiver is 10.1.0.1 and the'
@@ -166,24 +259,39 @@ module FaultMatrix
     lines << "10.99.0.8 once that address is in the receiver's file, and a C-RP-Adv"
     lines << "joins a BSR's C-RP set."
     lines << ''
+    lines << "FRR's column is measured the same way, with FRR's pimd as the"
+    lines << 'receiver at 10.1.0.1 and its PIM on veth0 made again for each entry.'
+    lines << 'FRR reports no findings, so its cell names the counters of'
+    lines << '`show ip pim interface traffic` that moved (FRR counts a C-RP-Adv in'
+    lines << '`bsmRx`), "nothing counted" where FRR dropped the message, its state from'
+    lines << '`show ip pim neighbor`, `upstream`, `join`, `rp-info` and `bsr rp-info`,'
+    lines << "and whether the sim received a Register-Stop. 10.99.0.8 is a local"
+    lines << "route in FRR's namespace, not an address of an interface, so the"
+    lines << "kernel delivers to it and FRR does not take it as its own, as"
+    lines << "pim4rd's column has it. FRR's cell is judged as pim4rd's is, by the"
+    lines << "catalog's action, with \"nothing counted\" for discarded; an outcome"
+    lines << 'the RFC allows, or leaves to the receiver, that is not pim4rd\'s says'
+    lines << "\"not pim4rd's outcome\". FRR's column records, and holds nothing."
+    lines << ''
     lines << 'A cell in bold differs from what the RFC expects. "record" means the'
     lines << 'RFC does not say what a receiver does: the matrix records it.'
     lines << ''
     lines << "| Case | What | RFC expects | #{RECEIVERS.values.join(' | ')} |"
     lines << "| --- | --- | --- |#{' --- |' * RECEIVERS.size}"
     catalog.each do |e|
-      row = RECEIVERS.keys.map { |k| cell(e, cells[k][e[:name].to_s]) }
+      row = RECEIVERS.keys.map { |k| cell(e, cells[k][e[:name].to_s], k) }
       lines << "| `#{e[:name]}` | #{e[:description]} | #{expects(e)} (#{e[:rfc].sub('RFC ', '')}) | #{row.join(' | ')} |"
     end
     lines << ''
     differ = catalog.flat_map do |e|
-      RECEIVERS.filter_map { |k, label| "#{label} on `#{e[:name]}`" if agrees?(e, cells[k][e[:name].to_s]) == false }
+      RECEIVERS.filter_map { |k, label| "#{label} on `#{e[:name]}`" if agree(k, e, cells[k][e[:name].to_s]) == false }
     end
     lines << if differ.empty?
                'Every receiver run does what the RFC expects in every case it was given.'
              else
                "Differs from the RFC: #{differ.join(', ')}."
              end
+    lines.concat(frr_beside(data['frr'])).concat(frr_logged(data['frr'])) if data['frr']
     lines << ''
     lines.concat(Igmp.render(data['igmp'] || {}))
     "#{lines.join("\n")}\n"

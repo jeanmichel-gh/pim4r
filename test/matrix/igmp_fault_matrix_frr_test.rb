@@ -22,7 +22,7 @@
 
 require 'test/unit'
 require_relative '../support/fault_matrix'
-require_relative 'frr_igmp_lab'
+require_relative 'frr_sim_lab'
 
 # FRR's column of docs/fault-matrix.md's IGMP section (routescope
 # docs/design/igmp.md, step 7, amendment 1's stage 4): each router entry
@@ -43,7 +43,7 @@ require_relative 'frr_igmp_lab'
 # docs/fault-matrix.json, under "igmp", and renders docs/fault-matrix.md
 # again.
 class IgmpFaultMatrixFrr_Test < Test::Unit::TestCase
-  include FrrIgmpLab
+  include FrrSimLab
 
   R = FaultMatrix::Igmp::R
   ME = FaultMatrix::Igmp::ME
