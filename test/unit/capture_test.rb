@@ -136,13 +136,19 @@ class Capture_Test < Test::Unit::TestCase
     assert_match(/\A10\.98\.0\.10 > 239\.1\.1\.1\z/, ip['show'])
   end
 
+  RA = [148, 4, 0, 0].pack('C4').freeze
+
   # An IPv4 frame around an IGMP message, the Router Alert in its header
-  # unless ra: false (RFC 2113; RFC 9776 4).
-  def igmp_frame(message, ra: true, src: '10.96.0.20', dst: '224.0.0.22')
-    igmp = IGMP::Message.new(message).encode
-    opts = ra ? [148, 4, 0, 0].pack('C4') : ''.b
+  # unless ra: false (RFC 2113; RFC 9776 4). options: other octets in
+  # its place. payload: these octets in place of the message's, and
+  # frag: [more fragments, offset in 8 octets] (RFC 791 3.1).
+  def igmp_frame(message, ra: true, src: '10.96.0.20', dst: '224.0.0.22', options: nil, payload: nil, frag: [false, 0],
+                 proto: 2)
+    igmp = payload || IGMP::Message.new(message).encode
+    opts = options || (ra ? RA : ''.b)
     ihl = (20 + opts.bytesize) / 4
-    head = [0x40 | ihl, 0xc0, (ihl * 4) + igmp.bytesize, 0, 0, 1, 2, 0].pack('CCnnnCCn') +
+    flags = (frag[0] ? 0x2000 : 0) | frag[1]
+    head = [0x40 | ihl, 0xc0, (ihl * 4) + igmp.bytesize, 0, flags, 1, proto, 0].pack('CCnnnCCn') +
            IPAddr.new(src).hton + IPAddr.new(dst).hton + opts
     sum = PIM::Codec.checksum(head)
     head[10, 2] = [sum].pack('n')
@@ -207,6 +213,56 @@ class Capture_Test < Test::Unit::TestCase
     field, h = igmp_of(igmp_frame({ type: :leave, group: '239.2.2.2', checksum: 0xdead }, dst: '224.0.0.2'))
     assert_match(/\Abad_checksum: checksum 0xdead/, h[:errors].join)
     assert_equal '0xdead wrong', kids(field)['checksum'][:show]
+  end
+
+  # A Router Alert counts when it is RFC 2113 2.1's: type 148, length 4,
+  # value 0, inside the header. A reserved value is silently ignored
+  # (2.2), and a malformed one is no alert: each a v2 Report, its IGMP
+  # checksum right, that a router notes for its missing alert.
+  def test_a_router_alert_counts_only_when_well_formed
+    report = { type: :report, version: 2, group: '239.2.2.2' }
+    {
+      RA => nil,
+      [1, 148, 4, 0, 0, 0, 0, 0].pack('C8') => nil,
+      [148, 3, 0, 0].pack('C4') => 'malformed Router Alert',
+      [148, 4, 0, 1].pack('C4') => 'Router Alert, value 1, reserved',
+      [1, 1, 1, 148].pack('C4') => 'malformed Router Alert',
+      [7, 4, 0, 0, 148, 4, 0, 0].pack('C8') => nil,
+      [0, 148, 4, 0, 0, 0, 0, 0].pack('C8') => 'no Router Alert'
+    }.each do |opts, what|
+      field, h = igmp_of(igmp_frame(report, options: opts, dst: '239.2.2.2'))
+      ip = h[:fields].find { _1[:name] == 'IPv4' }
+      shown = ip[:children].find { _1[:name] == 'options' }[:show]
+      assert_equal 'igmp v2 report 239.2.2.2', field[:show], opts.unpack1('H*')
+      if what
+        assert_match(/no_router_alert: a v2 Report without the Router Alert/, h[:errors].join, opts.unpack1('H*'))
+        assert_equal(what == 'no Router Alert' ? nil : what, shown, opts.unpack1('H*'))
+      else
+        assert_equal [], h[:errors], opts.unpack1('H*')
+        assert_equal 'Router Alert', shown, opts.unpack1('H*')
+      end
+    end
+  end
+
+  # A fragment is shown as one, in the capture of its protocol, and not
+  # read as a message: a first fragment's counts run past it, and a
+  # later one starts mid-message (RFC 791 3.1). Neither has a finding.
+  def test_a_fragment_is_shown_and_not_judged
+    whole = IGMP::Message.new(type: :report, version: 3,
+                              records: (1..4).map { { type: :is_in, group: "239.1.1.#{_1}", sources: ['10.9.9.9'] } }).encode
+    first = igmp_frame(nil, payload: whole.byteslice(0, 24), frag: [true, 0])
+    last = igmp_frame(nil, payload: whole.byteslice(24..), frag: [false, 3])
+    [[first, 'IGMP, a fragment at 0, 24 octets, more to come'],
+     [last, "IGMP, a fragment at 24, #{whole.bytesize - 24} octets, the last"]].each do |frame, summary|
+      fr = Capture::Frame.new(frame, want: :igmp)
+      h = fr.to_h
+      assert_equal [:igmp, summary, []], [fr.protocol, h[:summary], h[:errors]]
+      f = h[:fields].find { _1[:name] == 'IGMP fragment' }
+      assert_equal frame.byteslice(f[:offset], f[:length]).unpack1('H*'), f[:value]
+    end
+    pim = PIM::Message.new(type: :hello, options: [{ type: :holdtime, value: 105 }]).encode
+    fr = Capture::Frame.new(igmp_frame(nil, payload: pim, frag: [false, 2], proto: 103, ra: false))
+    assert_equal [:pim, 'PIM, a fragment at 16, 10 octets, the last', []], [fr.protocol, fr.to_h[:summary], fr.to_h[:errors]]
   end
 
   # Each protocol's frame says what it is, whichever capture reads it

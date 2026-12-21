@@ -948,4 +948,8 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   walker from the octets (RFC 9776 4.1, 4.2; RFC 2236 2), and
   `IGMP::Validation`'s findings with the IPv4 header's addresses and
   its Router Alert. FRR's and Linux hosts' 76 packets read as tcpdump
-  4.99 reads them, with no finding.
+  4.99 reads them, with no finding. Opened as #47. Its review found
+  two: an IPv4 fragment of PIM or IGMP was read as a message, with false
+  findings; it is now shown as a fragment and not judged. And a Router
+  Alert counted when it was malformed; it now counts only as RFC 2113
+  2.1 writes it, length 4 and value 0 inside the header.

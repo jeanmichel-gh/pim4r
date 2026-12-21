@@ -161,14 +161,34 @@ module PIM
                 num('header checksum', off + 10, 2, format('0x%04x%s', u16(off + 10), ok ? '' : ' wrong')),
                 f('source', off + 12, 4, hex(off + 12, 4), src), f('destination', off + 16, 4, hex(off + 16, 4), dst)]
         if ihl > 20
-          @router_alert = router_alert?(off + 20, off + ihl)
-          kids << f('options', off + 20, ihl - 20, hex(off + 20, ihl - 20), @router_alert ? 'Router Alert' : nil)
+          @router_alert, alert = router_alert(off + 20, off + ihl)
+          kids << f('options', off + 20, ihl - 20, hex(off + 20, ihl - 20), alert)
         end
         @errors << 'IPv4 header checksum is wrong' unless ok
         @fields << f('IPv4', off, ihl, nil, "#{src} > #{dst}", children: kids)
         ip_end = [off + u16(off + 2), @b.bytesize].min
-        upper(u8(off + 9), off + ihl, ip_end, src, dst)
+        # RFC 791 3.1: MF is the flags' third bit; the offset counts 8 octets.
+        frag = u16(off + 6)
+        if frag.anybits?(0x2000) || frag.anybits?(0x1fff)
+          fragment(u8(off + 9), off + ihl, ip_end, 8 * (frag & 0x1fff), frag.anybits?(0x2000))
+        else
+          upper(u8(off + 9), off + ihl, ip_end, src, dst)
+        end
         ip_end
+      end
+
+      # A fragment of a PIM or IGMP message: shown as one, under its
+      # protocol, and not read or judged, since only the whole datagram
+      # is a message. Another protocol's is a payload, as whole ones are.
+      def fragment(proto, off, ip_end, at, more)
+        return if off >= ip_end
+
+        name = { Codec::PROTOCOL => :pim, 2 => :igmp }[proto]
+        return @fields << f('payload', off, ip_end - off, hex(off, ip_end - off)) unless name
+
+        @protocol = name
+        @summary = "#{name.to_s.upcase}, a fragment at #{at}, #{ip_end - off} octets, #{more ? 'more to come' : 'the last'}"
+        @fields << f("#{name.to_s.upcase} fragment", off, ip_end - off, hex(off, ip_end - off), @summary)
       end
 
       def ipv6(off)
@@ -187,21 +207,32 @@ module PIM
         ip_end
       end
 
-      # RFC 2113 2.1: the Router Alert option, type 148, length 4. RFC 791:
-      # 0 ends the list, 1 is one octet, any other a type and a length.
-      def router_alert?(off, stop)
+      # Whether the options hold a Router Alert, and what the options
+      # field shows of it. RFC 2113 2.1: type 148, length 4, a two-octet
+      # value, 0 "Router shall examine packet", 1 to 65535 reserved, and
+      # 2.2: an unrecognized value is silently ignored. RFC 791 3.1: type 0
+      # ends the list, 1 is one octet, any other has a length that counts
+      # its type and length octets. An alert of another length, or one
+      # that runs past the header, is no alert; nor is what follows an
+      # option whose length is wrong.
+      def router_alert(off, stop)
         while off < stop
           type = u8(off)
-          return false if type.zero?
+          return [false, nil] if type.zero?
           next off += 1 if type == 1
-          return true if type == 148
 
           len = off + 1 < stop ? u8(off + 1) : 0
-          return false if len < 2
+          if type == 148
+            return [false, 'malformed Router Alert'] unless len == 4 && off + 4 <= stop
+
+            value = u16(off + 2)
+            return value.zero? ? [true, 'Router Alert'] : [false, "Router Alert, value #{value}, reserved"]
+          end
+          return [false, nil] if len < 2 || off + len > stop
 
           off += len
         end
-        false
+        [false, nil]
       end
 
       def ip6(off)

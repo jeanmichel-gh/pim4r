@@ -46,8 +46,17 @@ An error is one line, `{"error": "..."}`, and the exit status is 1.
   this run; `RUN` is 64 random bits made at start.
 - `summary` is tcpdump 4.99's line, `PIM::Message#to_s` or
   `IGMP::Message#to_s`. A frame that is neither PIM nor IGMP says
-  `not PIM` or `not IGMP`, after the capture's protocol; one of the
-  other protocol, seen only with `-f`, says what it is.
+  `not PIM` or `not IGMP`, after the capture's protocol. One of the
+  other protocol says what it is: a live capture shows one only when
+  `-f` widens its filter, and a file read with `-r` shows every frame
+  in the file, both protocols included.
+- A fragment of a PIM or IGMP datagram (RFC 791 3.1: More Fragments
+  set, or an offset) is shown under its protocol, as one field,
+  `PIM fragment` or `IGMP fragment`, and the summary `IGMP, a fragment
+  at 24, 32 octets, the last`. It is not read as a message and has no
+  finding: a first fragment's counts run past it, and a later one
+  starts in the middle of the message. Only the whole datagram is a
+  message, and the helper does not reassemble.
 - `fields` are the layers with their offsets in the frame: Ethernet
   (with VLAN tags) or Linux cooked, IPv4 or IPv6, then PIM. Each field
   is `{name, offset, length, value, show, mask, children}`, keys with
@@ -93,8 +102,13 @@ build. Its layer is walked from the octets as they came, as PIM's is:
   is an error and a `truncated` field.
 
 `errors` hold `IGMP::Validation`'s findings as a router's, with the IPv4
-header's addresses and whether it carried the Router Alert (RFC 2113),
-which the IPv4 layer's `options` field shows. A router's own state,
+header's addresses and whether it carried the Router Alert, which the
+IPv4 layer's `options` field shows. An alert counts only as RFC 2113
+2.1 writes it: type 148, length 4, value 0, inside the header. One of
+another length, or running past the header, shows `malformed Router
+Alert`; one of a reserved value, `Router Alert, value N, reserved`,
+since 2.2 has it silently ignored. Neither counts, so the Report is
+noted for its missing alert. A router's own state,
 its subnets, its SSM range and its configured version, a capture does
 not know, so those checks are not made.
 
@@ -135,7 +149,12 @@ frame.
 Each IGMP test was seen to fail with its piece broken: the Router Alert
 not read, the aux data skipped, QRV under another mask, a v3 Query's
 sources a word late, IGMP's filter PIM's, and `any` keeping PIM for an
-IGMP capture.
+IGMP capture. The unit test also holds seven option lists (a valid
+alert, one after a NOP or another option, one of length 3, one of value
+1, one cut by the header's end, one after the list's end) and a v3
+Report in two fragments, each fragment's check broken alone: More
+Fragments ignored, and the offset ignored, which read the last fragment
+as `igmp-239` with an `unknown_type` finding.
 
 ## The image
 
