@@ -607,7 +607,7 @@ joins.
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md`, #27 |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Built, #28: 7a `pim4r-sim`, `docs/sim.md`; 7b the fault matrix against `pim4rd`, `docs/fault-matrix.md` |
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
-| `develop-pim4r` into `master` | Done three times, a fourth open: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info`; #45, IGMP's steps 1 to 4; #48, IGMP step 5's pim4r parts, #46 and #47 |
+| `develop-pim4r` into `master` | Done four times, a fifth open: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info`; #45, IGMP's steps 1 to 4; #48, IGMP step 5's pim4r parts, #46 and #47; #51, IGMP's step 7, FRR's behaviour, #50 |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
 | IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the receiver LANs with `PIM::Tree` and the property with losses, #43 |
 | IGMP, `igmp.md`'s step 7: FRR's behaviour | Built, #50: FRR's column of IGMP's fault matrix and FRR against the ten behaviours, `test/matrix/igmp_fault_matrix_frr_test.rb` and `igmp_behaviour_frr_test.rb`, in CI's `frr-behaviour` job; `docs/igmp.md`, "FRR's behaviour" |
@@ -959,9 +959,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   #47, so routescope's pin can reach them. Rule 8's rebase is not done,
   as for #45 (the owner's choice): `master`'s three merges, of #31,
   #34 and #45, are not on `develop-pim4r`, and the merge's tree is
-  `develop-pim4r`'s own.
+  `develop-pim4r`'s own. Merged as 5cfc6fa.
 - 2026-12-21: IGMP's step 7, FRR's behaviour, last (amendment 1's
-  stage 4), opened as #50: FRR 10.7.1's pimd, from its
+  stage 4), #50: FRR 10.7.1's pimd, from its
   image, as the IGMP router alone against `pim4r-sim`. Its column of
   IGMP's fault matrix, each router entry, read from FRR's counters,
   state and log, since FRR names no finding; and the ten behaviours,
@@ -975,4 +975,15 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   of 0 not the default, and an Other Querier Present Interval it shows
   but does not keep.
   The lab's constants moved to `FaultMatrix::Igmp`, so both columns
-  read one `EXPECT`; `FrrNs` gained `said`, FRR's log.
+  read one `EXPECT`; `FrrNs` gained `said`, FRR's log. Two reviews:
+  each interval FRR shows checked against RFC 9776's, a behaviour
+  inconclusive when FRR counted none of its messages, the job's summary
+  only what its own run measured, and FRR's own kernel's Reports
+  counted apart in the behaviours, which cannot drop them as the column
+  does. One run's interop job lost datagram 5 in `test_frr_as_the_rp`,
+  where only 1 may go; it passed on a rerun, and #50 touches no PIM
+  forwarding. Merged as 7418cea.
+- 2026-12-21: `develop-pim4r` into `master` opened as #51, with #50.
+  Rule 8's rebase is not done, as for #45 and #48: `master`'s four
+  merges are not on `develop-pim4r`, and the merge's tree is
+  `develop-pim4r`'s own.
