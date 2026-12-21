@@ -241,16 +241,20 @@ and record without holding FRR to anything:
   Max Response Time of 5 s. Each interval FRR shows is checked against
   the one RFC 9776 computes from the timers FRR shows beside it.
 
-A behaviour whose message FRR did not count is inconclusive, not a
-finding: `ssm_v2` with no v2 Report counted, `old_querier` with no v2
-Query. The job's summary shows only what its run measured: it takes
+FRR's counters count its own kernel's Reports too, for the groups
+pimd joins. The column drops those with iptables; the behaviours cannot,
+since the hosts must hear FRR's Group-Specific Queries, so they count
+what FRR's namespace sends with a rule that drops nothing, and a cell
+gives the totals apart. A behaviour whose message FRR did not count is
+inconclusive, not a finding: `ssm_v2` with no more v2 Reports counted
+than FRR's kernel sent, `old_querier` with no v2 Query. The job's summary shows only what its run measured: it takes
 FRR's two sections out of `docs/fault-matrix.json` first, and a step
 that fails or saves nothing is "not measured in this run".
 
 Both run in CI's `frr-behaviour` job: Mondays, on demand, and on a
 pull request that touches the catalog, the behaviours, the sim or the
 lab. Measured on ospflab, FRR 10.7.1 from its image, 2026-12-21, the
-same in three runs of the column and three of the behaviours, and on
+same in three runs of the column and four of the behaviours, and on
 GitHub's runner. Where FRR differs from what the RFCs lead to:
 
 - A v1 Report makes an INCLUDE group with no source, in v3 mode, so

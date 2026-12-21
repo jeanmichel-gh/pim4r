@@ -84,6 +84,10 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
 
   def test_behaviours
     start_frr_lab('ibf', LINES, mask: 16)
+    # A rule with no target: it counts what f sends of IGMP but FRR's
+    # General Queries, and drops nothing, since the hosts must hear
+    # FRR's Group-Specific Queries. own_sent reads it.
+    @net.run(:f, 'iptables -A OUTPUT -p igmp ! -d 224.0.0.1')
     self.class.frr = frr_ran
     self.class.versions = versions
     puts "\n#{self.class.frr} (#{@frr.mode})"
@@ -117,7 +121,6 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
   def timer(key) = iface.fetch(key) / 1000.0
   def gmi = timer('timerGroupMembershipIntervalMsec')
   def lmqt = timer('timerLastMemberQueryMsec')
-  def other_querier = timer('timerOtherQuerierPresentIntervalMsec')
   def older_host = timer('timerOlderHostPresentIntervalMsec')
 
   # The intervals FRR shows, each against the one RFC 9776 computes from
@@ -160,6 +163,11 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
   # also count its own kernel's Reports, for the groups pimd joins.
   def hosts_sent(kind) = sim('/api/igmp/hosts').dig('sent', kind).to_i
 
+  # What f sent of IGMP but FRR's General Queries: its kernel's Reports,
+  # for the groups pimd joins, which FRR's counters count as anyone's,
+  # and FRR's Group-Specific Queries.
+  def own_sent = @net.run(:f, 'iptables -L OUTPUT -v -x -n').lines.grep(/!224\.0\.0\.1/).first.split.first.to_i
+
   # A source's timer in FRR's group, in seconds.
   def source_timer(group, source) = seconds(sources(group).find { _1['source'] == source }&.fetch('timer', nil))
 
@@ -190,8 +198,10 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
 
   def ssm_v2
     before = counters.fetch('reportV2', 0)
+    own = own_sent
     behave(:ssm_v2, group: SSM, hosts: [H])
-    read = within(10) { counters.fetch('reportV2', 0) > before }
+    # Read: FRR counted more v2 Reports than its own kernel sent.
+    read = within(10) { counters.fetch('reportV2', 0) - before > own_sent - own }
     sleep 1
     g = group(SSM)
     stop_behaviour(:ssm_v2)
@@ -210,7 +220,7 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
 
     i_then = iface
     qi = i_then['timerQueryInterval']
-    opi = other_querier
+    opi = i_then.fetch('timerOtherQuerierPresentIntervalMsec') / 1000.0
     t1 = now
     stop_behaviour(:lower_querier)
     back = within(opi + 30, t1) { iface['querier'] == 'local' }
@@ -221,7 +231,8 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
             elsif back.to_f < opi - qi then "**FRR querier again #{back} s after the script stopped**"
             else "FRR querier again #{back} s after the script stopped"
             end
-    "#{LOWER} querier after #{took} s, its QQI of #{qi} s taken; #{again}; #{interval(:other_querier, i_then)} then"
+    "#{LOWER} querier after #{took} s, its QQI of #{qi} s taken; #{again}; while #{LOWER} was querier, " \
+      "#{interval(:other_querier, i_then)}"
   end
 
   def old_querier
@@ -235,7 +246,7 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
     warned = said[log..].to_s.scan(/query v2 from #{Regexp.escape(LOWER)} .* but we are using v3/).size
     stop_behaviour(:old_querier)
     # FRR querier still says nothing unless it read the v2 Query.
-    return "inconclusive: no v2 Query counted within 40 s; FRR querier #{i['querier'] == 'local'}" unless heard
+    return "inconclusive: no v2 Query counted within 40 s; FRR #{i['querier'] == 'local' ? 'still' : 'not'} querier" unless heard
     querier = i['querier'] == 'local' ? "**FRR stays querier, v#{i['version']}**" : "#{i['querierIp']} querier, FRR v#{i['version']}"
     "#{querier}; #{read} v2 Queries read, #{warned} warnings"
   end
@@ -276,17 +287,18 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
     join(group: G)
     g = wait_for(10, "#{G} learned") { group(G) }
     held = "#{mode(g)}, #{g['sourcesCount']} sources"
+    stop_behaviour(:old_v1_host)
     # The leave counts only in v1 mode, where a TO_IN({}) is ignored
     # (RFC 9776 7.3.2).
     return "**v#{g['version']} mode, #{held}, while the hosts spoke v1**" unless g['version'] == 1
 
-    stop_behaviour(:old_v1_host)
     join(group: G, leave: true)
     t0 = now
     sleep lmqt + 3
     after = group(G)
     left = after ? "kept #{since(t0)} s after a v3 leave, v#{after['version']}" : "**gone within #{since(t0)} s of a v3 leave**"
-    "v1 mode, #{held}, while the hosts spoke v1; #{left}"  end
+    "v1 mode, #{held}, while the hosts spoke v1; #{left}"
+  end
 
   def churn
     answer = behave(:churn)
@@ -312,12 +324,16 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
     sleep 5
     qi = iface['timerQueryInterval']
     sent = hosts_sent('v3 report')
+    own = own_sent
     before = counters.fetch('reportV3', 0)
     sleep qi
     read = counters.fetch('reportV3', 0) - before
     sent = hosts_sent('v3 report') - sent
+    own = own_sent - own
     g = group(CROWD_GROUP)
-    "#{CROWD_GROUP} learned #{learned} s after the start; of the hosts' #{sent} v3 Reports in one Query Interval " \
-      "of #{qi} s, FRR read #{read}; the group #{g ? 'held' : '**gone**'}"
+    # Three totals apart: FRR's count holds its kernel's Reports too.
+    "#{CROWD_GROUP} learned #{learned} s after the start; in one Query Interval of #{qi} s the hosts sent " \
+      "#{sent} v3 Reports, f #{own} IGMP messages but FRR's General Queries, and FRR counted #{read} v3 Reports; " \
+      "the group #{g ? 'held' : '**gone**'}"
   end
 end

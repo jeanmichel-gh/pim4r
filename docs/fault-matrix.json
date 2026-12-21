@@ -183,16 +183,16 @@
       "kernel": "7.0.0-48-generic",
       "versions": "quay.io/frrouting/frr:10.7.1 quay.io/frrouting/frr@sha256:e995beaa50fdc9edb35eadcfefa29b7f062cc06f2b812613789b68fa541554d2, FRRouting 10.7.1_git; pim4r 0.1.0, Ruby 3.3.8",
       "rows": {
-        "silent_leave": "group gone 25.0 s after the hosts forgot it; **FRR's Group Membership Interval 25.0 s, not RFC 9776 8.4's 30.0 s**",
-        "old_host": "v2 mode while the hosts spoke v2; **still v2 55.4 s after they spoke v3, the hosts' 11 v3 Reports sent**; FRR's Older Host Present Interval 25.0 s",
+        "silent_leave": "group gone 25.1 s after the hosts forgot it; **FRR's Group Membership Interval 25.0 s, not RFC 9776 8.4's 30.0 s**",
+        "old_host": "v2 mode while the hosts spoke v2; **still v2 55.5 s after they spoke v3, the hosts' 12 v3 Reports sent**; FRR's Older Host Present Interval 25.0 s",
         "ssm_v2": "ignored: no 232.1.1.1 group, the v2 Report read",
-        "lower_querier": "10.1.0.2 querier after 0.1 s, its QQI of 125 s taken; **FRR querier again 22.7 s after the script stopped**; FRR's Other Querier Present Interval 252.5 s then",
+        "lower_querier": "10.1.0.2 querier after 0.1 s, its QQI of 125 s taken; **FRR querier again 22.7 s after the script stopped**; while 10.1.0.2 was querier, FRR's Other Querier Present Interval 252.5 s",
         "old_querier": "**FRR stays querier, v3**; 1 v2 Queries read, 1 warnings",
-        "query_storm": "10.9.9.9 lowered to 1 s, 10.9.9.10 at least 24 s; sources kept 10.9.9.10, 10.9.9.9, the hosts answering; querier 10.1.0.2; FRR's LMQT 2.0 s",
+        "query_storm": "10.9.9.9 lowered to 1 s, 10.9.9.10 at least 245 s; sources kept 10.9.9.10, 10.9.9.9, the hosts answering; querier 10.1.0.2; FRR's LMQT 2.0 s",
         "slow_querier": "10.1.0.2 querier; FRR's robustness 3, Query Interval 60 s, Query Response Interval 5.0 s; **FRR's Group Membership Interval 185.0 s, not RFC 9776 8.4's 190.0 s**; FRR's Other Querier Present Interval 182.5 s; LMQT 2.0 s",
         "old_v1_host": "**v3 mode, include, 0 sources, while the hosts spoke v1**",
-        "churn": "100 changes; FRR's groups the hosts' 7",
-        "crowd": "239.2.2.2 learned 0.2 s after the start; of the hosts' 785 v3 Reports in one Query Interval of 10 s, FRR read 760; the group held"
+        "churn": "100 changes; FRR's groups the hosts' 9",
+        "crowd": "239.2.2.2 learned 0.1 s after the start; in one Query Interval of 10 s the hosts sent 782 v3 Reports, f 3 IGMP messages but FRR's General Queries, and FRR counted 762 v3 Reports; the group held"
       }
     }
   }
