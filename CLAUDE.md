@@ -968,9 +968,11 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   with FRR's timers short. Both record and hold nothing, in a new
   `frr-behaviour` job, as ldp4r's: Mondays, on demand, and on a pull
   request that touches what they measure. FRR differs from the RFCs in
-  five ways, the same in every run (`docs/igmp.md`, "FRR's
-  behaviour"): no v1 compatibility, a group kept in v2 mode, a General
-  Query of the other version not heard, a QQIC of 0 not the default,
-  and an Other Querier Present Interval it shows but does not keep.
+  six ways, the same in every run (`docs/igmp.md`, "FRR's
+  behaviour"): no v1 compatibility, a group kept in v2 mode, a Group
+  Membership Interval with one Query Response Interval, not RFC
+  9776's two, a General Query of the other version not heard, a QQIC
+  of 0 not the default, and an Other Querier Present Interval it shows
+  but does not keep.
   The lab's constants moved to `FaultMatrix::Igmp`, so both columns
   read one `EXPECT`; `FrrNs` gained `said`, FRR's log.

@@ -237,21 +237,35 @@ and record without holding FRR to anything:
   no finding, so a cell says which of its counters moved, its state,
   and its log at informational.
 - `test/matrix/igmp_behaviour_frr_test.rb`: the ten behaviours, with
-  FRR's timers short: a Query Interval of 10 s, so a Group Membership
-  Interval of 25 s.
+  FRR's timers short: a Query Interval of 10 s, a robustness of 2 and a
+  Max Response Time of 5 s. Each interval FRR shows is checked against
+  the one RFC 9776 computes from the timers FRR shows beside it.
+
+A behaviour whose message FRR did not count is inconclusive, not a
+finding: `ssm_v2` with no v2 Report counted, `old_querier` with no v2
+Query. The job's summary shows only what its run measured: it takes
+FRR's two sections out of `docs/fault-matrix.json` first, and a step
+that fails or saves nothing is "not measured in this run".
 
 Both run in CI's `frr-behaviour` job: Mondays, on demand, and on a
 pull request that touches the catalog, the behaviours, the sim or the
 lab. Measured on ospflab, FRR 10.7.1 from its image, 2026-12-21, the
-same in three runs of the column and two of the behaviours. Where FRR
-differs from what the RFCs lead to:
+same in three runs of the column and three of the behaviours, and on
+GitHub's runner. Where FRR differs from what the RFCs lead to:
 
 - A v1 Report makes an INCLUDE group with no source, in v3 mode, so
   no membership: FRR has no v1 compatibility mode (RFC 9776 7.3.2,
   Table 12), as `old_v1_host` shows too.
 - A group in v2 mode stays there: 55 s after its hosts spoke v3 again,
-  with 19 v3 Reports read, against an Older Host Present Interval of
-  25 s (`old_host`).
+  with 12 of their v3 Reports sent, against an Older Host Present
+  Interval of 25 s (`old_host`).
+- Its Group Membership Interval adds one Query Response Interval, not
+  two, as RFC 9776 8.4 asks since it took in RFC 3376's Erratum 6725
+  (9776's Appendix C): 25 s where the RFC gives 30 s with the
+  behaviours' timers, 185 s for 190 s with a querier's robustness 3
+  and Query Interval 60 s, and 260 s for 270 s with FRR's defaults
+  (`silent_leave`, `slow_querier`). A group whose hosts went silent
+  goes at FRR's 25 s.
 - A General Query of the other version is not heard: FRR warns, as
   RFC 9776 7.3.1 asks, "Recv IGMP query v2 from 10.1.0.9 on veth0 but
   we are using v3", and stays querier, where 6.6.2 elects the lower

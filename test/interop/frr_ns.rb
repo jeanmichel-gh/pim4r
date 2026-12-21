@@ -41,14 +41,14 @@ require_relative '../support/netns'
 class FrrNs
   attr_reader :mode
 
-  # global: lines before the interfaces; interfaces: a name each, and
-  # its lines.
   # The `log` line for the configuration of the FRR in namespace ns,
   # which said reads.
   def self.log_line(net, ns, file = 'frr.log', level = 'informational')
     Lab.mode == :image ? "log stdout #{level}" : "log file /var/run/frr/#{net.name(ns)}/#{file} #{level}"
   end
 
+  # global: lines before the interfaces; interfaces: a name each, and
+  # its lines.
   def initialize(net, ns, global = [], **interfaces)
     @net = net
     @ns = ns
@@ -90,7 +90,6 @@ class FrrNs
       File.file?(path) ? File.read(path) : ''
     end
   end
-
 
   def text(cmd) = vtysh(['-c', cmd])
 

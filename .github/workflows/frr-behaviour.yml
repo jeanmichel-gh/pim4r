@@ -55,15 +55,33 @@ jobs:
         run: |
           docker pull -q "$PIM4R_FRR_IMAGE"
           docker image inspect --format '{{index .RepoDigests 0}}' "$PIM4R_FRR_IMAGE"
+      # The FRR sections checked in, out of the file: each step that
+      # succeeds writes its own again, so the summary shows only what
+      # this run measured.
+      - name: FRR's sections left out of docs/fault-matrix.json
+        run: >-
+          ruby -rjson -e 'd = JSON.parse(File.read(ARGV[0])); d["igmp"]&.delete("frr"); d["igmp"]&.delete("frr_behaviours");
+          File.write(ARGV[0], JSON.pretty_generate(d) + "\n")' docs/fault-matrix.json
       - name: FRR's column of IGMP's fault matrix, as root
+        id: column
         run: >-
           sudo env "PATH=$PATH" PIM4R_FRR=image PIM4R_REQUIRE_FRR=1 PIM4R_MATRIX_DOC=1 PIM4R_FRR_IMAGE="$PIM4R_FRR_IMAGE"
           bundle exec ruby -I. test/matrix/igmp_fault_matrix_frr_test.rb
+      # Measured also when the column failed: the two are apart.
       - name: FRR against IGMP's behaviours, as root
+        id: behaviours
+        if: ${{ !cancelled() }}
         run: >-
           sudo env "PATH=$PATH" PIM4R_FRR=image PIM4R_REQUIRE_FRR=1 PIM4R_MATRIX_DOC=1 PIM4R_FRR_IMAGE="$PIM4R_FRR_IMAGE"
           bundle exec ruby -I. test/matrix/igmp_behaviour_frr_test.rb
-      # What this runner measured, to compare with docs/fault-matrix.md.
-      - name: The matrix this run rendered
+      # What this runner measured, to compare with docs/fault-matrix.md:
+      # a section only from a step that succeeded.
+      - name: What this run measured
         if: always()
-        run: git diff --stat docs/ ; cat docs/fault-matrix.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          COLUMN: ${{ steps.column.outcome }}
+          BEHAVIOURS: ${{ steps.behaviours.outcome }}
+        run: >-
+          bundle exec ruby -I. -e 'require "./test/support/fault_matrix";
+          print FaultMatrix::Igmp.frr_summary(FaultMatrix.load, column: ENV["COLUMN"], behaviours: ENV["BEHAVIOURS"])'
+          >> "$GITHUB_STEP_SUMMARY"

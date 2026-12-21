@@ -225,6 +225,24 @@ class FaultMatrixDoc_Test < Test::Unit::TestCase
     assert_match(%r{^`test/matrix/igmp_behaviour_frr_test.rb`, #{run['date']}}, part)
   end
 
+  # The FRR job's summary shows a section only from a step that
+  # succeeded and saved it, never the one checked in before.
+  def test_the_frr_summary_shows_only_what_its_run_measured
+    data = FaultMatrix.load
+    whole = FaultMatrix::Igmp.frr_summary(data, column: 'success', behaviours: 'success')
+    assert_match(%r{^`test/matrix/igmp_fault_matrix_frr_test.rb`, }, whole)
+    assert_match(%r{^`test/matrix/igmp_behaviour_frr_test.rb`, }, whole)
+    assert_match(/^\| `bad_checksum` \| nothing counted; state unchanged \|$/, whole)
+
+    failed = FaultMatrix::Igmp.frr_summary(data, column: 'failure', behaviours: 'skipped')
+    refute_match(/igmp_fault_matrix_frr_test|igmp_behaviour_frr_test|bad_checksum|silent_leave/, failed)
+    assert_equal 2, failed.scan(/^Not measured in this run: its step ended in (failure|skipped)\.$/).size
+
+    data['igmp'] = data['igmp'].except('frr', 'frr_behaviours')
+    unsaved = FaultMatrix::Igmp.frr_summary(data, column: 'success', behaviours: 'success')
+    assert_equal 2, unsaved.scan(/^Not measured in this run: its step saved nothing\.$/).size
+  end
+
   def test_a_cell_that_differs_is_bold
     assert_equal '**bad_checksum; state changed**', FaultMatrix.cell(PIM::Fault.entry(:bad_checksum), 'bad_checksum; state changed')
     assert_equal 'not measured', FaultMatrix.cell(PIM::Fault.entry(:bad_checksum), nil)

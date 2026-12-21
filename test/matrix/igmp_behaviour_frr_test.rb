@@ -120,6 +120,28 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
   def other_querier = timer('timerOtherQuerierPresentIntervalMsec')
   def older_host = timer('timerOlderHostPresentIntervalMsec')
 
+  # The intervals FRR shows, each against the one RFC 9776 computes from
+  # FRR's own robustness, Query Interval and Query Response Interval:
+  # [JSON key, words, section, rv, qi, qri -> seconds].
+  INTERVALS = {
+    gmi: ['timerGroupMembershipIntervalMsec', 'Group Membership Interval', '8.4', ->(rv, qi, qri) { (rv * qi) + (2 * qri) }],
+    other_querier: ['timerOtherQuerierPresentIntervalMsec', 'Other Querier Present Interval', '8.5',
+                    ->(rv, qi, qri) { (rv * qi) + (0.5 * qri) }],
+    older_host: ['timerOlderHostPresentIntervalMsec', 'Older Host Present Interval', '8.13',
+                 ->(rv, qi, qri) { (rv * qi) + qri }]
+  }.freeze
+
+  # FRR's interval, in bold when it is not RFC 9776's from FRR's own
+  # timers: "FRR's Group Membership Interval 25.0 s, not 8.4's 30.0 s".
+  def interval(name, i = iface)
+    key, words, section, rfc = INTERVALS.fetch(name)
+    got = i.fetch(key) / 1000.0
+    want = rfc.call(i['timerRobustnessVariable'], i['timerQueryInterval'], i['timerQueryResponseIntervalMsec'] / 1000.0)
+    return "FRR's #{words} #{got} s" if (got - want).abs < 0.05
+
+    "**FRR's #{words} #{got} s, not RFC 9776 #{section}'s #{want} s**"
+  end
+
   def since(t0) = format('%.1f', now - t0)
 
   # When the block is true, polled every 0.2 s, in seconds from t0; nil
@@ -134,6 +156,10 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
     format('%.1f', now - t0)
   end
 
+  # What the sim's hosts sent of a kind, "v3 report": FRR's counters
+  # also count its own kernel's Reports, for the groups pimd joins.
+  def hosts_sent(kind) = sim('/api/igmp/hosts').dig('sent', kind).to_i
+
   # A source's timer in FRR's group, in seconds.
   def source_timer(group, source) = seconds(sources(group).find { _1['source'] == source }&.fetch('timer', nil))
 
@@ -146,7 +172,7 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
     behave(:silent_leave, group: G)
     gone = within(gmi + 20, t0) { group(G).nil? }
     went = gone ? "group gone #{gone} s after the hosts forgot it" : "**group kept #{since(t0)} s after the hosts forgot it**"
-    "#{went}; FRR's Group Membership Interval #{gmi} s"
+    "#{went}; #{interval(:gmi)}"
   end
 
   def old_host
@@ -154,22 +180,26 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
     join(group: G)
     g = wait_for(10, "#{G} learned") { group(G) }
     t0 = now
-    before = counters.fetch('reportV3', 0)
+    before = hosts_sent('v3 report')
     stop_behaviour(:old_host)
     back = within(older_host + 30, t0) { group(G)&.fetch('version', nil) == 3 }
-    v3 = counters.fetch('reportV3', 0) - before
-    again = back ? "v3 again #{back} s after they spoke v3" : "**still v#{group(G)&.fetch('version', nil)} #{since(t0)} s after they spoke v3, #{v3} v3 Reports read**"
-    "v#{g['version']} mode while the hosts spoke v2; #{again}; FRR's Older Host Present Interval #{older_host} s"
+    v3 = hosts_sent('v3 report') - before
+    again = back ? "v3 again #{back} s after they spoke v3" : "**still v#{group(G)&.fetch('version', nil)} #{since(t0)} s after they spoke v3, the hosts' #{v3} v3 Reports sent**"
+    "v#{g['version']} mode while the hosts spoke v2; #{again}; #{interval(:older_host)}"
   end
 
   def ssm_v2
     before = counters.fetch('reportV2', 0)
     behave(:ssm_v2, group: SSM, hosts: [H])
-    within(10) { counters.fetch('reportV2', 0) > before }
+    read = within(10) { counters.fetch('reportV2', 0) > before }
     sleep 1
     g = group(SSM)
     stop_behaviour(:ssm_v2)
-    g ? "**kept: #{SSM} in v#{g['version']} mode, #{mode(g)}**" : "ignored: no #{SSM} group, the v2 Report read"
+    return "**kept: #{SSM} in v#{g['version']} mode, #{mode(g)}**" if g
+    # No group says nothing unless FRR read the Report.
+    return 'inconclusive: no v2 Report counted within 10 s' unless read
+
+    "ignored: no #{SSM} group, the v2 Report read"
   end
 
   def lower_querier
@@ -178,7 +208,8 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
     took = within(20, t0) { iface['querierIp'] == LOWER }
     return "**FRR stays querier #{since(t0)} s after #{LOWER}'s Queries**" unless took
 
-    qi = iface['timerQueryInterval']
+    i_then = iface
+    qi = i_then['timerQueryInterval']
     opi = other_querier
     t1 = now
     stop_behaviour(:lower_querier)
@@ -190,20 +221,21 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
             elsif back.to_f < opi - qi then "**FRR querier again #{back} s after the script stopped**"
             else "FRR querier again #{back} s after the script stopped"
             end
-    "#{LOWER} querier after #{took} s, its QQI of #{qi} s taken; #{again}; FRR's Other Querier Present Interval " \
-      "then #{opi} s"
+    "#{LOWER} querier after #{took} s, its QQI of #{qi} s taken; #{again}; #{interval(:other_querier, i_then)} then"
   end
 
   def old_querier
     before = counters.fetch('queryV2', 0)
     log = said.length
     behave(:old_querier, interface: 'veth0', address: LOWER)
-    within(40) { counters.fetch('queryV2', 0) > before }
+    heard = within(40) { counters.fetch('queryV2', 0) > before }
     sleep 5
     i = iface
     read = counters.fetch('queryV2', 0) - before
     warned = said[log..].to_s.scan(/query v2 from #{Regexp.escape(LOWER)} .* but we are using v3/).size
     stop_behaviour(:old_querier)
+    # FRR querier still says nothing unless it read the v2 Query.
+    return "inconclusive: no v2 Query counted within 40 s; FRR querier #{i['querier'] == 'local'}" unless heard
     querier = i['querier'] == 'local' ? "**FRR stays querier, v#{i['version']}**" : "#{i['querierIp']} querier, FRR v#{i['version']}"
     "#{querier}; #{read} v2 Queries read, #{warned} warnings"
   end
@@ -235,25 +267,26 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
     i = iface
     stop_behaviour(:slow_querier)
     "#{LOWER} querier; FRR's robustness #{i['timerRobustnessVariable']}, Query Interval #{i['timerQueryInterval']} s, " \
-      "Group Membership Interval #{gmi_of(i)} s, Other Querier Present Interval " \
-      "#{i['timerOtherQuerierPresentIntervalMsec'] / 1000.0} s, LMQT #{i['timerLastMemberQueryMsec'] / 1000.0} s"
+      "Query Response Interval #{i['timerQueryResponseIntervalMsec'] / 1000.0} s; #{interval(:gmi, i)}; " \
+      "#{interval(:other_querier, i)}; LMQT #{i['timerLastMemberQueryMsec'] / 1000.0} s"
   end
-
-  def gmi_of(i) = i['timerGroupMembershipIntervalMsec'] / 1000.0
 
   def old_v1_host
     behave(:old_v1_host)
     join(group: G)
     g = wait_for(10, "#{G} learned") { group(G) }
+    held = "#{mode(g)}, #{g['sourcesCount']} sources"
+    # The leave counts only in v1 mode, where a TO_IN({}) is ignored
+    # (RFC 9776 7.3.2).
+    return "**v#{g['version']} mode, #{held}, while the hosts spoke v1**" unless g['version'] == 1
+
     stop_behaviour(:old_v1_host)
     join(group: G, leave: true)
     t0 = now
     sleep lmqt + 3
     after = group(G)
     left = after ? "kept #{since(t0)} s after a v3 leave, v#{after['version']}" : "**gone within #{since(t0)} s of a v3 leave**"
-    v1 = g['version'] == 1 ? 'v1 mode' : "**v#{g['version']} mode**"
-    "#{v1} while the hosts spoke v1; #{left}"
-  end
+    "v1 mode, #{held}, while the hosts spoke v1; #{left}"  end
 
   def churn
     answer = behave(:churn)
@@ -274,12 +307,17 @@ class IgmpBehaviourFrr_Test < Test::Unit::TestCase
     learned = within(30, t0) { group(CROWD_GROUP) }
     return "**#{CROWD_GROUP} not learned #{since(t0)} s after the start**" unless learned
 
-    before = counters.fetch('reportV3', 0)
+    # Its hosts' unsolicited Reports, robustness 2 of each, over before
+    # the window: what FRR reads in it are answers to its Queries.
+    sleep 5
     qi = iface['timerQueryInterval']
+    sent = hosts_sent('v3 report')
+    before = counters.fetch('reportV3', 0)
     sleep qi
     read = counters.fetch('reportV3', 0) - before
+    sent = hosts_sent('v3 report') - sent
     g = group(CROWD_GROUP)
-    "#{CROWD_GROUP} learned #{learned} s after the start; #{read} v3 Reports read in one Query Interval of #{qi} s; " \
-      "the group #{g ? 'held' : '**gone**'}"
+    "#{CROWD_GROUP} learned #{learned} s after the start; of the hosts' #{sent} v3 Reports in one Query Interval " \
+      "of #{qi} s, FRR read #{read}; the group #{g ? 'held' : '**gone**'}"
   end
 end

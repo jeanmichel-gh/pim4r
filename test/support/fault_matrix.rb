@@ -367,8 +367,10 @@ module FaultMatrix
       lines << "10.1.0.30, a router script at 10.1.0.2, a crowd's hosts from"
       lines << "10.1.1.0. FRR's timers are short, so a run takes minutes: a Query"
       lines << 'Interval of 10 s, a robustness of 2, a Max Response Time of 5 s,'
-      lines << 'so a Group Membership Interval and an Older Host Present Interval'
-      lines << 'of 25 s, and a Last Member Query Time of 2 s. Before each script'
+      lines << 'so RFC 9776 gives a Group Membership Interval of 30 s (8.4), an'
+      lines << 'Older Host Present Interval of 25 s (8.13), and a Last Member Query'
+      lines << 'Time of 2 s. Each interval FRR shows is checked against the RFC\'s,'
+      lines << 'computed from the timers FRR shows beside it. Before each script'
       lines << "FRR's IGMP is made again and the sim's IGMP stopped. \"We expect\" is"
       lines << 'what the script expects of a router with the RFC\'s default timers;'
       lines << "the cell is what FRR did, with FRR's own timers beside it, read"
@@ -381,6 +383,38 @@ module FaultMatrix
         lines << "| `#{name}` | #{it} | #{expect} (#{sections}) | #{run.dig('rows', name.to_s) || 'not measured'} |"
       end
       lines
+    end
+
+    # What one run of .github/workflows/frr-behaviour.yml measured, for
+    # its summary: each of FRR's two sections only when its step
+    # succeeded and saved it, else "not measured in this run", so a
+    # failed step never shows the results checked in before. column and
+    # behaviours: the steps' outcomes, "success", "failure"...
+    def frr_summary(data, column:, behaviours:)
+      igmp = data['igmp'] || {}
+      run = igmp['frr'] if column == 'success'
+      lines = ["## FRR's column of IGMP's fault matrix", '']
+      if run
+        lines << "#{FaultMatrix.run_line(run, FRR_TEST)}." << ''
+        lines << '| Entry | FRR pimd |' << '| --- | --- |'
+        IGMP::Fault.catalog.reject { host?(_1) }.each do |e|
+          lines << "| `#{e[:name]}` | #{cell(e, run.dig('cells', e[:name].to_s), :frr) || 'not measured'} |"
+        end
+      else
+        lines << unmeasured(column)
+      end
+      lines << ''
+      if behaviours == 'success' && igmp['frr_behaviours']
+        lines.concat(frr_behaviours(igmp['frr_behaviours']).drop(1))
+      else
+        lines << "### FRR's pimd against the behaviours" << '' << unmeasured(behaviours)
+      end
+      lines.join("\n") << "\n"
+    end
+
+    def unmeasured(outcome)
+      why = outcome == 'success' ? 'its step saved nothing' : "its step ended in #{outcome.to_s.empty? ? 'nothing' : outcome}"
+      "Not measured in this run: #{why}."
     end
 
     # What FRR's pimd logged at informational for each entry: what it

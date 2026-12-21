@@ -36,7 +36,7 @@ require_relative 'frr_igmp_lab'
 #
 # It records, and holds nothing: FRR reports no findings, so a cell says
 # which of FRR's counters moved, and the state FRR then shows against
-# the state pim4rd's column expects (IgmpFaultMatrix_Test::EXPECT). A
+# the state pim4rd's column expects (FaultMatrix::Igmp::EXPECT). A
 # cell that differs from the RFC is in bold, not a failure. It fails
 # only when the lab cannot be set up, or the measure test does not
 # hold. With PIM4R_MATRIX_DOC set, shutdown writes the column into
@@ -210,5 +210,4 @@ class IgmpFaultMatrixFrr_Test < Test::Unit::TestCase
          srcs.map { [_1['source'], short.call(seconds(_1['timer']))] }.sort]
       end.sort }
   end
-
 end

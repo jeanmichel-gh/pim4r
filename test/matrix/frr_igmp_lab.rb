@@ -23,6 +23,7 @@
 require 'json'
 require 'open3'
 require 'tmpdir'
+require 'pim4r'
 require_relative '../interop/frr_ns'
 
 # The lab of FRR's IGMP column and behaviours (routescope

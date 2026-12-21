@@ -215,8 +215,10 @@ crowd's hosts are on its subnet: FRR at 10.1.0.20, two hosts from
 10.1.0.30, a router script at 10.1.0.2, a crowd's hosts from
 10.1.1.0. FRR's timers are short, so a run takes minutes: a Query
 Interval of 10 s, a robustness of 2, a Max Response Time of 5 s,
-so a Group Membership Interval and an Older Host Present Interval
-of 25 s, and a Last Member Query Time of 2 s. Before each script
+so RFC 9776 gives a Group Membership Interval of 30 s (8.4), an
+Older Host Present Interval of 25 s (8.13), and a Last Member Query
+Time of 2 s. Each interval FRR shows is checked against the RFC's,
+computed from the timers FRR shows beside it. Before each script
 FRR's IGMP is made again and the sim's IGMP stopped. "We expect" is
 what the script expects of a router with the RFC's default timers;
 the cell is what FRR did, with FRR's own timers beside it, read
@@ -225,13 +227,13 @@ RFC expects. The test records, and holds nothing.
 
 | Script | It | We expect | FRR pimd |
 | --- | --- | --- | --- |
-| `silent_leave` | a host goes without a Leave | the group times out after the Group Membership Interval, 270 s (9776 8.4) | group gone 25.1 s after the hosts forgot it; FRR's Group Membership Interval 25.0 s |
-| `old_host` | a host speaks v2 | the group goes to v2 mode, and back to v3 260 s after the last v2 Report (9776 7.3.2, 8.13) | v2 mode while the hosts spoke v2; **still v2 55.3 s after they spoke v3, 19 v3 Reports read**; FRR's Older Host Present Interval 25.0 s |
+| `silent_leave` | a host goes without a Leave | the group times out after the Group Membership Interval, 270 s (9776 8.4) | group gone 25.0 s after the hosts forgot it; **FRR's Group Membership Interval 25.0 s, not RFC 9776 8.4's 30.0 s** |
+| `old_host` | a host speaks v2 | the group goes to v2 mode, and back to v3 260 s after the last v2 Report (9776 7.3.2, 8.13) | v2 mode while the hosts spoke v2; **still v2 55.4 s after they spoke v3, the hosts' 11 v3 Reports sent**; FRR's Older Host Present Interval 25.0 s |
 | `ssm_v2` | a v2 Report for an SSM group, as Linux sends | ignored (4604 3.5) | ignored: no 232.1.1.1 group, the v2 Report read |
-| `lower_querier` | a router with a lower address queries | it becomes querier; we stop querying until 255 s without its Queries (9776 6.6.2) | 10.1.0.2 querier after 0.1 s, its QQI of 125 s taken; **FRR querier again 22.4 s after the script stopped**; FRR's Other Querier Present Interval then 252.5 s |
+| `lower_querier` | a router with a lower address queries | it becomes querier; we stop querying until 255 s without its Queries (9776 6.6.2) | 10.1.0.2 querier after 0.1 s, its QQI of 125 s taken; **FRR querier again 22.7 s after the script stopped**; FRR's Other Querier Present Interval 252.5 s then |
 | `old_querier` | a querier speaks v2 while we are configured for v3 | a rate-limited warning, our version stays 3; from a lower address it is querier, and we query v3 again once its Other Querier Present timer runs out (9776 7.3.1, 6.6.2) | **FRR stays querier, v3**; 1 v2 Queries read, 1 warnings |
 | `query_storm` | many Group-and-Source Specific Queries with long source lists | with S clear, every router lowers the listed sources' timers to the Last Member Query Time and the sources go unless a host reports them; with S set, no timer changes (9776 4.1.5, 6.6.1, 9.1) | 10.9.9.9 lowered to 1 s, 10.9.9.10 at least 24 s; sources kept 10.9.9.10, 10.9.9.9, the hosts answering; querier 10.1.0.2; FRR's LMQT 2.0 s |
-| `slow_querier` | a lower router queries with a QQIC of 60 s and a QRV of 3 | we adopt both: a Group Membership Interval of 200 s, an Other Querier Present Interval of 185 s (9776 4.1.6, 4.1.7, 8.4, 8.5) | 10.1.0.2 querier; FRR's robustness 3, Query Interval 60 s, Group Membership Interval 185.0 s, Other Querier Present Interval 182.5 s, LMQT 2.0 s |
-| `old_v1_host` | a host speaks v1 | the group goes to v1 mode and ignores Leaves until 260 s after the last v1 Report (9776 7.3.2, Table 12) | **v3 mode** while the hosts spoke v1; kept 5.1 s after a v3 leave, v3 |
+| `slow_querier` | a lower router queries with a QQIC of 60 s and a QRV of 3 | we adopt both: a Group Membership Interval of 200 s, an Other Querier Present Interval of 185 s (9776 4.1.6, 4.1.7, 8.4, 8.5) | 10.1.0.2 querier; FRR's robustness 3, Query Interval 60 s, Query Response Interval 5.0 s; **FRR's Group Membership Interval 185.0 s, not RFC 9776 8.4's 190.0 s**; FRR's Other Querier Present Interval 182.5 s; LMQT 2.0 s |
+| `old_v1_host` | a host speaks v1 | the group goes to v1 mode and ignores Leaves until 260 s after the last v1 Report (9776 7.3.2, Table 12) | **v3 mode, include, 0 sources, while the hosts spoke v1** |
 | `churn` | hosts join and leave many groups fast | every change reaches PIM, and state is the same as a slow run (9776 6.4) | 100 changes; FRR's groups the hosts' 7 |
-| `crowd` | many hosts, each answering every Query | the group table holds; the time to answer is recorded (9776 5.2, 8.14.3) | 239.2.2.2 learned 0.2 s after the start; 2280 v3 Reports read in one Query Interval of 10 s; the group held |
+| `crowd` | many hosts, each answering every Query | the group table holds; the time to answer is recorded (9776 5.2, 8.14.3) | 239.2.2.2 learned 0.2 s after the start; of the hosts' 785 v3 Reports in one Query Interval of 10 s, FRR read 760; the group held |
