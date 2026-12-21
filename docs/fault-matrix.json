@@ -195,5 +195,76 @@
         "crowd": "239.2.2.2 learned 0.1 s after the start; in one Query Interval of 10 s the hosts sent 782 v3 Reports, f 3 IGMP messages but FRR's General Queries, and FRR counted 762 v3 Reports; the group held"
       }
     }
+  },
+  "frr": {
+    "date": "2026-12-21",
+    "kernel": "7.0.0-48-generic",
+    "versions": "quay.io/frrouting/frr:10.7.1 quay.io/frrouting/frr@sha256:e995beaa50fdc9edb35eadcfefa29b7f062cc06f2b812613789b68fa541554d2, FRRouting 10.7.1_git; pim4r 0.1.0, Ruby 3.3.8",
+    "cells": {
+      "bad_checksum": "nothing counted; state unchanged",
+      "register_checksum_whole": "counted registerRx, registerStopTx; state changed; Register-Stop sent; not pim4rd's outcome",
+      "bad_version": "nothing counted; state unchanged",
+      "unknown_type": "nothing counted; state unchanged",
+      "wrong_destination": "nothing counted; state unchanged",
+      "bad_length": "nothing counted; state unchanged",
+      "option_overrun": "counted helloRx; state unchanged; not pim4rd's outcome",
+      "not_a_neighbor": "nothing counted; state unchanged",
+      "rp_mismatch": "counted joinRx; state unchanged",
+      "register_not_for_me": "nothing counted; state unchanged",
+      "register_not_rp": "counted registerRx, registerStopTx; state unchanged; Register-Stop sent",
+      "ssm_shared_tree": "counted joinRx; state unchanged",
+      "ssm_register": "counted registerRx, registerStopTx; state changed; Register-Stop sent; not pim4rd's outcome",
+      "too_many_prunes": "nothing counted; state unchanged; not the outcome expected",
+      "deprecated_option": "counted helloRx; state changed",
+      "border_bit": "counted registerRx, registerStopTx; state changed; Register-Stop sent; not pim4rd's outcome",
+      "bad_source_mask": "nothing counted; state unchanged",
+      "wildcard_without_rpt": "counted joinRx; state unchanged",
+      "mixed_families": "nothing counted; state unchanged; not the outcome expected",
+      "undefined_combination": "counted joinRx, pruneRx; state unchanged",
+      "null_register_checksum": "counted registerRx, registerStopTx; state changed; Register-Stop sent; not the outcome expected",
+      "crp_no_prefix": "counted bsmRx; state unchanged; not pim4rd's outcome"
+    },
+    "logged": {
+      "unknown_type": [
+        "pim_parse_addr_ucast_prefix: unicast address encoding overflow: left=0 needed=3",
+        "pim_graft_recv: pim_parse_addr_ucast() failure: from 10.1.0.9 on veth0"
+      ],
+      "wrong_destination": [
+        "pim_pim_packet: Ignoring Pkt. Unexpected IP destination 10.1.0.1 for HELLO (Expected: all_pim_routers_addr) from 10.1.0.9",
+        "pim_pim_packet: Ignoring Pkt. Unexpected IP destination 10.1.0.1 for HELLO (Expected: all_pim_routers_addr) from 10.1.0.9"
+      ],
+      "bad_length": [
+        "pim_parse_addr_group: group address encoding overflow: left=1 needed=4",
+        "pim_assert_recv: pim_parse_addr_group() failure: from 10.1.0.9 on veth0"
+      ],
+      "rp_mismatch": [
+        "recv_join: Specified RP(10.99.0.8) in join is different than our configured RP(10.1.0.1)"
+      ],
+      "ssm_shared_tree": [
+        "recv_join: Specified Group(232.1.1.1) in join is now in SSM, not allowed to create PIM state"
+      ],
+      "too_many_prunes": [
+        "pim_joinprune_recv: short prune buffer for source list: size=1 minimum=5 from 10.1.0.9 on veth0"
+      ],
+      "deprecated_option": [
+        "PIM NEIGHBOR UP: neighbor 10.1.0.9 on interface veth0"
+      ],
+      "bad_source_mask": [
+        "pim_parse_addr_source: IP bad source address mask: 24"
+      ],
+      "mixed_families": [
+        "pim_parse_addr_group: unknown group address encoding family=2 mask_len=128 from"
+      ]
+    },
+    "beside": {
+      "too_many_prunes": {
+        "after": false,
+        "before": true
+      },
+      "mixed_families": {
+        "after": false,
+        "before": true
+      }
+    }
   }
 }

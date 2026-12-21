@@ -95,6 +95,77 @@ class FaultMatrixDoc_Test < Test::Unit::TestCase
     assert_nil FaultMatrix.agrees?(e[:bad_checksum], nil)
   end
 
+  # ---- FRR's column (pim-sm.md step 10)
+
+  def test_frrs_column_is_measured
+    PIM::Fault.catalog.each do |e|
+      cell = rows[e[:name].to_s][5]
+      assert_match(/\A(\*\*)?(nothing counted|counted [a-zA-Z ]+(, [a-zA-Z ]+)*); state (un)?changed/, cell, e[:name].to_s)
+      bold = FaultMatrix.frr_agrees?(e, cell.delete('*')) == false
+      assert_equal bold, cell.start_with?('**'), "#{e[:name]}: #{cell}"
+    end
+  end
+
+  def test_the_frr_column_names_what_ran
+    run = FaultMatrix.load['frr']
+    assert_match(/\A\d{4}-\d\d-\d\d\z/, run['date'])
+    assert_match(/FRRouting 10\.\d+\.\d+.*; pim4r \d+\.\d+\.\d+, Ruby /, run['versions'])
+    assert_match(%r{^- FRR pimd: `test/matrix/fault_matrix_frr_test.rb`, #{run['date']}}, section)
+  end
+
+  def test_the_beside_section_names_each_entry_frr_drops_whole
+    beside = FaultMatrix.load.dig('frr', 'beside')
+    assert_equal %w[too_many_prunes mixed_families], beside.keys
+    beside.each do |name, got|
+      assert_equal %w[after before], got.keys.sort, name
+      assert_match(/^- `#{name}`: after it, (kept|\*\*lost\*\*); before it, (kept|\*\*lost\*\*)\.$/, section)
+    end
+  end
+
+  def test_the_summary_shows_only_what_the_run_measured
+    data = FaultMatrix.load
+    assert_match(/^\| `bad_checksum` \| /, FaultMatrix.frr_summary(data, column: 'success'))
+    failed = FaultMatrix.frr_summary(data, column: 'failure')
+    assert_match(/Not measured in this run: its step ended in failure\./, failed)
+    refute_match(/`bad_checksum`/, failed)
+    assert_match(/its step saved nothing/, FaultMatrix.frr_summary(data.except('frr'), column: 'success'))
+  end
+
+  # FRR's outcome is judged by the catalog's action, nothing counted for
+  # discarded; one allowed that is not pim4rd's is named so.
+  def test_frr_outcome_reads_each_action
+    e = ->(name) { PIM::Fault.entry(name) }
+    out = lambda do |name, counted, changed, stop = false, pim4rd: nil|
+      FaultMatrix.frr_outcome(e[name], pim4rd, counted: counted, changed: changed, register_stop: stop)
+    end
+    expected = FaultMatrix::NOT_EXPECTED
+    unlike = FaultMatrix::UNLIKE
+    assert_equal 'nothing counted; state unchanged', out.(:bad_checksum, [], false)
+    assert_equal "counted joinRx; state unchanged; #{expected}", out.(:bad_checksum, ['joinRx'], false)
+    assert_equal "counted registerRx; state unchanged; #{expected}", out.(:register_not_rp, ['registerRx'], false)
+    assert_equal 'counted registerRx, registerStopTx; state unchanged; Register-Stop sent',
+                 out.(:register_not_rp, %w[registerRx registerStopTx], false, true)
+    assert_equal "counted registerRx, registerStopTx; state unchanged; Register-Stop sent; #{expected}",
+                 out.(:register_not_for_me, %w[registerRx registerStopTx], false, true)
+    assert_equal "counted joinRx; state changed; #{expected}", out.(:rp_mismatch, ['joinRx'], true)
+    assert_equal "nothing counted; state unchanged; #{expected}", out.(:too_many_prunes, [], false)
+    assert_equal "counted helloRx; state unchanged; #{expected}", out.(:deprecated_option, ['helloRx'], false)
+    # Discarded, where the RFC allows it too (the catalog's escalate).
+    assert_equal 'nothing counted; state unchanged', out.(:register_checksum_whole, [], false)
+    # Allowed, and not what pim4rd did.
+    assert_equal "counted registerRx, registerStopTx; state changed; Register-Stop sent; #{unlike}",
+                 out.(:ssm_register, %w[registerRx registerStopTx], true, true,
+                      pim4rd: 'ssm_register; state unchanged; Register-Stop sent')
+    assert_equal "counted helloRx; state unchanged; #{unlike}",
+                 out.(:option_overrun, ['helloRx'], false, pim4rd: 'bad_length; state changed')
+
+    assert_true FaultMatrix.frr_agrees?(e[:bad_checksum], 'nothing counted; state unchanged')
+    assert_false FaultMatrix.frr_agrees?(e[:bad_checksum], "counted joinRx; state unchanged; #{expected}")
+    assert_true FaultMatrix.frr_agrees?(e[:ssm_register], "counted registerRx; state changed; Register-Stop sent; #{unlike}")
+    assert_nil FaultMatrix.frr_agrees?(e[:bad_length], "counted helloRx; state unchanged; #{unlike}"), 'record'
+    assert_nil FaultMatrix.frr_agrees?(e[:bad_checksum], nil)
+  end
+
   # ---- IGMP's section (igmp.md step 4c)
 
   def test_every_igmp_entry_has_a_row

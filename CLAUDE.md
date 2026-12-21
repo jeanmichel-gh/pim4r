@@ -245,7 +245,12 @@ test/kernel/        step 0's measurements of the kernel, root, kept as
                     hosts
 test/matrix/        fault_matrix_test.rb, pim4rd's column of the fault
                     matrix, root (docs/fault-matrix.md);
-                    igmp_fault_matrix_test.rb, its IGMP section
+                    igmp_fault_matrix_test.rb, its IGMP section;
+                    fault_matrix_frr_test.rb and
+                    igmp_fault_matrix_frr_test.rb, FRR's columns;
+                    igmp_behaviour_frr_test.rb, FRR against IGMP's
+                    behaviours; frr_sim_lab.rb, their lab, FRR's pimd
+                    and pim4r-sim (the frr-behaviour job)
 test/support/       helpers for the tests; netns.rb, the kernel tier's
                     namespaces; net.rb, Net: routers, each a
                     Tree and its Neighbors, on LANs in memory, on a
@@ -611,7 +616,7 @@ joins.
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
 | IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the receiver LANs with `PIM::Tree` and the property with losses, #43 |
 | IGMP, `igmp.md`'s step 7: FRR's behaviour | Built, #50: FRR's column of IGMP's fault matrix and FRR against the ten behaviours, `test/matrix/igmp_fault_matrix_frr_test.rb` and `igmp_behaviour_frr_test.rb`, in CI's `frr-behaviour` job; `docs/igmp.md`, "FRR's behaviour" |
-| 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
+| 10. FRR's behaviour: its column of the fault matrix | Built, on `claude/pim-frr-behaviour`: FRR's column of PIM's fault matrix, `test/matrix/fault_matrix_frr_test.rb`, in CI's `frr-behaviour` job; `docs/fault-matrix.md` |
 | routescope's multicast bench, topic 0: the SPT policy while pim4rd runs | Built, #54: `policy.spt_switch` and `show.policy`, a `policy` event, `docs/daemon.md`, "The SPT policy while it runs"; routescope `docs/design/multicast-sources.md`, approved 2026-12-21. Checked on a fork of pim-lab: held, delivered on the RP tree; allowed, l1's RPF to r2; set back, both last-hop routers on their file's policy. Into `master` by #56 |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -987,7 +992,7 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
 - 2026-12-21: `develop-pim4r` into `master` opened as #51, with #50.
   Rule 8's rebase is not done, as for #45 and #48: `master`'s four
   merges are not on `develop-pim4r`, and the merge's tree is
-  `develop-pim4r`'s own.
+  `develop-pim4r`'s own. Merged as 333f71e.
 - 2026-12-21: routescope's multicast bench, topic 0, opened into
   `develop-pim4r`: `policy.spt_switch` and `show.policy`, outside
   `config.*`, which `pim-sm.md` keeps for the candidate and commit.
@@ -999,3 +1004,24 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   reach `policy.spt_switch`. Rule 8's rebase is not done, as for #45,
   #48 and #51: `master`'s five merges are not on `develop-pim4r`, and
   the merge's tree is `develop-pim4r`'s own.
+- 2026-12-21: `pim-sm.md`'s step 10, FRR's behaviour, last (amendment
+  1's stage 4): FRR 10.7.1's pimd, from its image, at 10.1.0.1
+  against `pim4r-sim`, each entry of PIM's catalog. FRR names no
+  finding, so a cell says which of FRR's traffic counters moved,
+  whether its state changed and whether a Register-Stop came, judged
+  as pim4rd's is, by the catalog's action, with nothing counted for
+  discarded. It records and holds nothing, in the `frr-behaviour` job
+  beside IGMP's. 10.99.0.8 is a local route in FRR's namespace, not an
+  address: zebra gives FRR every interface address as its own, so on
+  the loopback a Register to it was to FRR (RFC 7761 4.4.2). FRR
+  differs from the RFC on three entries, the same in two runs: it
+  accepts a Null-Register whose dummy header's checksum is wrong, which
+  4.9.3 says it SHOULD discard, and it drops a Join/Prune whole at a
+  group whose Number of Pruned Sources is more than is there, or of
+  another family than the upstream neighbour, where 4.9.5 says to
+  process the same family's addresses. A third test sends those two
+  with a valid Join(*,G) after and before the bad group: after, FRR
+  loses it; before, it keeps it. FRR may make (S,G) state on a Register
+  to the RP, which 4.4.2 allows and pim4rd does not; the cell says
+  "not pim4rd's outcome". `frr_igmp_lab.rb` became `frr_sim_lab.rb`,
+  for both protocols.
