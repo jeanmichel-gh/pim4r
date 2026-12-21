@@ -41,6 +41,12 @@ require_relative '../support/netns'
 class FrrNs
   attr_reader :mode
 
+  # The `log` line for the configuration of the FRR in namespace ns,
+  # which said reads.
+  def self.log_line(net, ns, file = 'frr.log', level = 'informational')
+    Lab.mode == :image ? "log stdout #{level}" : "log file /var/run/frr/#{net.name(ns)}/#{file} #{level}"
+  end
+
   # global: lines before the interfaces; interfaces: a name each, and
   # its lines.
   def initialize(net, ns, global = [], **interfaces)
@@ -71,6 +77,19 @@ class FrrNs
 
   # pimd's and zebra's logs, for a failure's message.
   def logs = Dir[File.join(@dir, 'frr-*.log')].map { "#{_1}:\n#{File.read(_1)}" }.join("\n")
+
+  # What FRR logged since it started, as `log` in its configuration
+  # sends it: in a container its stdout, `log stdout`; natively the file
+  # `log file` names, in run_dir, which the frr user may write.
+  def said(file = nil)
+    if @mode == :image
+      out, = Open3.capture2e('docker', 'logs', container)
+      out
+    else
+      path = File.join(run_dir, file.to_s)
+      File.file?(path) ? File.read(path) : ''
+    end
+  end
 
   def text(cmd) = vtysh(['-c', cmd])
 
