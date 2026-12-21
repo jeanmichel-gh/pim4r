@@ -60,8 +60,8 @@ class Capture_Kernel_Test < Test::Unit::TestCase
                                                                                                    group: '239.1.1.1')).to_shex
 
   # count packets captured on interface in a while sending runs.
-  def capture(interface, count)
-    @net.ruby(:a, 'exe/pim4r', 'capture', '-i', interface, '--protocol', 'pim', '-c', count.to_s) do |_in, out|
+  def capture(interface, count, protocol: 'pim')
+    @net.ruby(:a, 'exe/pim4r', 'capture', '-i', interface, '--protocol', protocol, '-c', count.to_s) do |_in, out|
       lines = [JSON.parse(Timeout.timeout(20) { out.gets })]
       yield
       Timeout.timeout(20) { count.times { lines << JSON.parse(out.gets) } }
@@ -76,6 +76,7 @@ class Capture_Kernel_Test < Test::Unit::TestCase
   def test_pim_on_a_link_and_nothing_else
     lines = capture('ca', 4) do
       @net.send_data(:b, B, '239.1.1.1', 2, 1)
+      @net.receiving(:b, B, '239.7.7.7', 0.3) { nil }
       send_pim(ALL_PIM, hello, join)
       send_pim(A, register)
       send_pim(ALL_PIM, hello(checksum: 0xdead))
@@ -90,6 +91,34 @@ class Capture_Kernel_Test < Test::Unit::TestCase
     assert_match(/\Abad_checksum: checksum 0xdead/, packets.last['errors'].join)
     ip = packets.first['fields'].find { _1['name'] == 'IPv4' }
     assert_equal "#{B} > #{ALL_PIM}", ip['show']
+  end
+
+  # The kernel's own v3 Report when a socket joins (RFC 9776 5.1), with
+  # PIM and multicast UDP sent first, which an IGMP capture leaves out.
+  def test_igmp_on_a_link_and_nothing_else
+    lines = capture('ca', 1, protocol: 'igmp') do
+      @net.send_data(:b, B, '239.1.1.1', 2, 1)
+      send_pim(ALL_PIM, hello)
+      @net.receiving(:b, B, '239.7.7.7', 0.3) { nil }
+    end
+    c = lines.first['capture']
+    assert_equal ['ca', 'igmp'], c.values_at('interface', 'protocol')
+    p = lines[1]['packet']
+    assert_equal ['igmp v3 report, 1 group record(s)', "igmp:#{c['run']}:1", []], p.values_at('summary', 'frame', 'errors')
+    igmp = p['fields'].find { _1['name'] == 'IGMP v3 Report' }
+    assert_equal 'TO_EX 239.7.7.7', igmp['children'].find { _1['name'] == 'group record 1' }['show']
+    ip = p['fields'].find { _1['name'] == 'IPv4' }
+    assert_equal ["#{B} > 224.0.0.22", 'Router Alert'], [ip['show'], ip['children'].find { _1['name'] == 'options' }['show']]
+  end
+
+  def test_on_any_igmp_alone
+    lines = capture('any', 1, protocol: 'igmp') do
+      send_pim(ALL_PIM, hello)
+      @net.run(:b, "ping -c 1 -W 1 #{A}")
+      @net.receiving(:b, B, '239.7.7.8', 0.3) { nil }
+    end
+    p = lines[1]['packet']
+    assert_equal ['igmp v3 report, 1 group record(s)', 'sll', []], p.values_at('summary', 'link', 'errors')
   end
 
   def test_on_any_linux_cooked_and_pim_alone

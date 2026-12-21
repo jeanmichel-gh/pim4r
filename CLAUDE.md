@@ -188,11 +188,14 @@ pim/sim/            pim4r-sim (docs/sim.md): injector.rb, the neighbor and
                     igmp_io.rb, IGMP's AF_PACKET socket; http.rb, the API;
                     config.rb, its file; server.rb, the program
 pim/flow.rb         pim4r-flow (docs/flow.md): send and listen, JSON lines
+pim/flow/receiver.rb, receive.rb
+                    pim4r-flow receive: a node's receiver, its memberships and
+                    watched runs, behind a Unix socket (routescope igmp-views.md)
 pim/capture.rb      pim4r capture (docs/capture.md): its options, tcpdump,
                     one JSON line per frame; not loaded by pim4r.rb
 pim/capture/        field.rb, a field's shape; pcap.rb, the pcap reader;
                     frame.rb, Ethernet or Linux cooked, IPv4 or IPv6;
-                    dissect.rb, PIM walked from its octets
+                    dissect.rb, PIM walked from its octets; igmp.rb, IGMP's
 igmp.rb             IGMP alone: require 'igmp'; pim4r.rb loads it too
 igmp/               IGMP (routescope docs/design/igmp.md), knowing nothing of
                     PIM: codec.rb, IGMP::Codec, the checksum and RFC 9776
@@ -493,7 +496,11 @@ sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/mrib_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/deliver_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/forwarding_test.rb
 sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/capture_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/flow_test.rb
+sudo env "PATH=$PATH" bundle exec ruby -I. test/kernel/flow_receive_test.rb
 ```
+
+CI runs every file in `test/kernel/`.
 
 `forwarding_test.rb` needs `ethtool` and `tc`'s netem;
 `capture_test.rb` needs tcpdump.
@@ -600,7 +607,7 @@ joins.
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md`, #27 |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Built, #28: 7a `pim4r-sim`, `docs/sim.md`; 7b the fault matrix against `pim4rd`, `docs/fault-matrix.md` |
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
-| `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
+| `develop-pim4r` into `master` | Done three times, a fourth open: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info`; #45, IGMP's steps 1 to 4; #48, IGMP step 5's pim4r parts, #46 and #47 |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
 | IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the receiver LANs with `PIM::Tree` and the property with losses, #43 |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
@@ -813,7 +820,9 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   2026-12-16, routescope #618). Its first two answers are here:
   `pim4r-sim` answers `GET /api/info` in `api.info`'s shape, and
   `pim4r-flow` sends a multicast flow or counts it per receiver
-  (`docs/flow.md`), for routescope's delivery step.
+  (`docs/flow.md`), for routescope's delivery step. Its `receive` holds
+  a node's group memberships and counts the runs routescope watches on
+  them, for IGMP's views (routescope `docs/design/igmp-views.md`).
 - 2026-12-19: #33 merged into `develop-pim4r`, then `develop-pim4r`
   into `master` again as d0ad4d2 (#34), routescope's pin since its
   #644. Rule 8's rebase replayed only #33's commits, to the same tree,
@@ -917,3 +926,36 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   8.4; 260 s is a host's Older Version Querier Present Interval and a
   router's Older Host Present Interval. Found on the review of
   routescope #648.
+- 2026-12-20: IGMP's step 5, routescope's views, is routescope
+  `docs/design/igmp-views.md`, approved that day (#649). Its first
+  pim4r part, `pim4r-flow receive`, opened as #46: a node's receiver
+  behind a Unix socket, 64 memberships, source filters to the kernel's
+  `igmp_max_msf`, 16 watched runs counted exactly by two bitmaps, and
+  no wakeup when idle. Measured: 19.6 MB resident idle, 21.0 MB at its
+  limits. IGMP in `pim4r capture` is the second part. The review of
+  #46 found three bugs, each fixed with a test that failed first: a
+  membership took the datagrams of another interface's, as Linux's
+  `IP_MULTICAST_ALL` is on by default; a report ready in the same
+  select as its datagrams ended its watch before reading them; and a
+  request of the wrong shape raised out of the client's handler and
+  ended the receiver. Its second review found a fourth: a read that went
+  on until its socket was empty let a sender that never stops hold the
+  loop. Each read is now one pass of at most a full queue,
+  `SO_RCVBUF / 256 + 1` datagrams, from a measured 964 bytes each.
+  #46 merged as 49c440a.
+- 2026-12-21: the second pim4r part, IGMP in `pim4r capture`: the
+  `igmp` entry, IP protocol 2 under no, one or two VLAN tags; its
+  walker from the octets (RFC 9776 4.1, 4.2; RFC 2236 2), and
+  `IGMP::Validation`'s findings with the IPv4 header's addresses and
+  its Router Alert. FRR's and Linux hosts' 76 packets read as tcpdump
+  4.99 reads them, with no finding. Opened as #47. Its review found
+  two: an IPv4 fragment of PIM or IGMP was read as a message, with false
+  findings; it is now shown as a fragment and not judged. And a Router
+  Alert counted when it was malformed; it now counts only as RFC 2113
+  2.1 writes it, length 4 and value 0 inside the header. Merged as
+  46202dc.
+- 2026-12-21: `develop-pim4r` into `master` opened as #48, with #46 and
+  #47, so routescope's pin can reach them. Rule 8's rebase is not done,
+  as for #45 (the owner's choice): `master`'s three merges, of #31,
+  #34 and #45, are not on `develop-pim4r`, and the merge's tree is
+  `develop-pim4r`'s own.
