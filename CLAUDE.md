@@ -607,7 +607,7 @@ joins.
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md`, #27 |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Built, #28: 7a `pim4r-sim`, `docs/sim.md`; 7b the fault matrix against `pim4rd`, `docs/fault-matrix.md` |
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
-| `develop-pim4r` into `master` | Done twice: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info` |
+| `develop-pim4r` into `master` | Done three times, a fourth open: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info`; #45, IGMP's steps 1 to 4; #48, IGMP step 5's pim4r parts, #46 and #47 |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
 | IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the receiver LANs with `PIM::Tree` and the property with losses, #43 |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
@@ -952,4 +952,10 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   two: an IPv4 fragment of PIM or IGMP was read as a message, with false
   findings; it is now shown as a fragment and not judged. And a Router
   Alert counted when it was malformed; it now counts only as RFC 2113
-  2.1 writes it, length 4 and value 0 inside the header.
+  2.1 writes it, length 4 and value 0 inside the header. Merged as
+  46202dc.
+- 2026-12-21: `develop-pim4r` into `master` opened as #48, with #46 and
+  #47, so routescope's pin can reach them. Rule 8's rebase is not done,
+  as for #45 (the owner's choice): `master`'s three merges, of #31,
+  #34 and #45, are not on `develop-pim4r`, and the merge's tree is
+  `develop-pim4r`'s own.
