@@ -46,56 +46,15 @@ require_relative '../interop/pim4rds'
 class IgmpFaultMatrix_Test < Test::Unit::TestCase
   include Pim4rds
 
-  # pim4rd above the sim, so the sim's General Query elects the sim.
-  R = '10.1.0.20'
-  ME = '10.1.0.9'
+  R = FaultMatrix::Igmp::R
+  ME = FaultMatrix::Igmp::ME
   API = '127.0.0.1:18083'
-  G = IGMP::Fault::G
-  S = IGMP::Fault::S
-  S2 = '10.9.9.10'
-  # What the entry does, read this long after it goes.
-  SETTLE = 1.5
-  # pim4rd's querier line as it starts: itself, v3, its own robustness 3
-  # and Query Interval 60.
-  Q = "#{R} v3 rv 3 qi 60".freeze
-
-  # The state each router entry should leave pim4rd in, as the RFCs
-  # read: [its querier line, its groups], each group [address, mode,
-  # compatibility, group timer lowered?, [[source, timer lowered?]]].
-  # The same as test/unit/igmp/fault_test.rb's STATE, for this lab's
-  # pim4rd: above the sim, robustness 3, Query Interval 60.
-  EXPECT = {
-    bad_checksum: [Q, []],
-    unknown_type: [Q, []],
-    bad_query_length: [Q, []],
-    truncated: [Q, []],
-    # The source the Query names lowered to the Last Member Query Time,
-    # the other left (RFC 9776 6.6.1); its QRV, 2, taken (4.1.6); its
-    # QQI not, since pim4rd is querier (4.1.7).
-    query_source_count: ["#{R} v3 rv 2 qi 60", [[G, 'include', 3, false, [[S, true], [S2, false]]]]],
-    report_record_count: [Q, [[G, 'exclude', 3, false, []]]],
-    additional_data: [Q, [[G, 'exclude', 2, false, []]]],
-    # The record of type 9, for 239.1.1.1, left out; the TO_EX after it
-    # taken.
-    unknown_record_type: [Q, [['239.1.1.2', 'exclude', 3, false, []]]],
-    aux_data: [Q, [[G, 'exclude', 3, false, []]]],
-    no_router_alert: [Q, [[G, 'exclude', 3, false, []]]],
-    v1_report_without_router_alert: [Q, [[G, 'exclude', 1, false, []]]],
-    off_subnet_source: [Q, [[G, 'exclude', 3, false, []]]],
-    zero_source: [Q, [[G, 'exclude', 3, false, []]]],
-    # The SSM group's TO_EX ignored (RFC 4604 3.1), and its v2 Report.
-    ssm_exclude: [Q, []],
-    ssm_old_version: [Q, []],
-    # The sim elected; the version kept (9776 7.3.1).
-    old_querier: ["#{ME} v3 rv 3 qi 60", []],
-    # A v2 router keeps its own timers (docs/igmp.md).
-    newer_querier: ["#{ME} v2 rv 3 qi 60", []],
-    # QRV 0: the configured robustness, 3 (4.1.6); the QQI, 125, taken.
-    qrv_zero: ["#{ME} v3 rv 3 qi 125", []],
-    # QQIC 0: the default Query Interval, 125, not the configured 60
-    # (4.1.7); the QRV, 2, taken.
-    qqi_zero: ["#{ME} v3 rv 2 qi 125", []]
-  }.freeze
+  G = FaultMatrix::Igmp::G
+  S = FaultMatrix::Igmp::S
+  S2 = FaultMatrix::Igmp::S2
+  SETTLE = FaultMatrix::Igmp::SETTLE
+  Q = FaultMatrix::Igmp::Q
+  EXPECT = FaultMatrix::Igmp::EXPECT
 
   class << self
     attr_accessor :rows, :versions

@@ -610,6 +610,7 @@ joins.
 | `develop-pim4r` into `master` | Done three times, a fourth open: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info`; #45, IGMP's steps 1 to 4; #48, IGMP step 5's pim4r parts, #46 and #47 |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
 | IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the receiver LANs with `PIM::Tree` and the property with losses, #43 |
+| IGMP, `igmp.md`'s step 7: FRR's behaviour | Built, #50: FRR's column of IGMP's fault matrix and FRR against the ten behaviours, `test/matrix/igmp_fault_matrix_frr_test.rb` and `igmp_behaviour_frr_test.rb`, in CI's `frr-behaviour` job; `docs/igmp.md`, "FRR's behaviour" |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -959,3 +960,17 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   as for #45 (the owner's choice): `master`'s three merges, of #31,
   #34 and #45, are not on `develop-pim4r`, and the merge's tree is
   `develop-pim4r`'s own.
+- 2026-12-21: IGMP's step 7, FRR's behaviour, last (amendment 1's
+  stage 4), opened as #50: FRR 10.7.1's pimd, from its
+  image, as the IGMP router alone against `pim4r-sim`. Its column of
+  IGMP's fault matrix, each router entry, read from FRR's counters,
+  state and log, since FRR names no finding; and the ten behaviours,
+  with FRR's timers short. Both record and hold nothing, in a new
+  `frr-behaviour` job, as ldp4r's: Mondays, on demand, and on a pull
+  request that touches what they measure. FRR differs from the RFCs in
+  five ways, the same in every run (`docs/igmp.md`, "FRR's
+  behaviour"): no v1 compatibility, a group kept in v2 mode, a General
+  Query of the other version not heard, a QQIC of 0 not the default,
+  and an Other Querier Present Interval it shows but does not keep.
+  The lab's constants moved to `FaultMatrix::Igmp`, so both columns
+  read one `EXPECT`; `FrrNs` gained `said`, FRR's log.

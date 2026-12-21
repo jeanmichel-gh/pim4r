@@ -38,8 +38,8 @@ require 'igmp'
 # IGMP's catalog, IGMP::Fault, has a section of its own (FaultMatrix::Igmp),
 # kept under "igmp" in the same file:
 #
-#   test/matrix/igmp_fault_matrix_test.rb   pim4rd's column (igmp.md step 4c)
-#   FRR's pimd                              its column, igmp.md step 7, not built
+#   test/matrix/igmp_fault_matrix_test.rb       pim4rd's column (igmp.md step 4c)
+#   test/matrix/igmp_fault_matrix_frr_test.rb   FRR's pimd's (igmp.md step 7)
 module FaultMatrix
   module_function
 
@@ -195,6 +195,59 @@ module FaultMatrix
     module_function
 
     TEST = 'test/matrix/igmp_fault_matrix_test.rb'
+    FRR_TEST = 'test/matrix/igmp_fault_matrix_frr_test.rb'
+    FRR_BEHAVIOURS_TEST = 'test/matrix/igmp_behaviour_frr_test.rb'
+
+    # The lab both columns run in: the router above the sim, so the
+    # sim's General Query elects the sim.
+    R = '10.1.0.20'
+    ME = '10.1.0.9'
+    G = IGMP::Fault::G
+    S = IGMP::Fault::S
+    S2 = '10.9.9.10'
+    # What the entry does, read this long after it goes.
+    SETTLE = 1.5
+    # pim4rd's querier line as it starts: itself, v3, its own robustness 3
+    # and Query Interval 60.
+    Q = "#{R} v3 rv 3 qi 60".freeze
+
+    # The state each router entry should leave pim4rd in, as the RFCs
+    # read: [its querier line, its groups], each group [address, mode,
+    # compatibility, group timer lowered?, [[source, timer lowered?]]].
+    # The same as test/unit/igmp/fault_test.rb's STATE, for this lab's
+    # pim4rd: above the sim, robustness 3, Query Interval 60.
+    EXPECT = {
+      bad_checksum: [Q, []],
+      unknown_type: [Q, []],
+      bad_query_length: [Q, []],
+      truncated: [Q, []],
+      # The source the Query names lowered to the Last Member Query Time,
+      # the other left (RFC 9776 6.6.1); its QRV, 2, taken (4.1.6); its
+      # QQI not, since pim4rd is querier (4.1.7).
+      query_source_count: ["#{R} v3 rv 2 qi 60", [[G, 'include', 3, false, [[S, true], [S2, false]]]]],
+      report_record_count: [Q, [[G, 'exclude', 3, false, []]]],
+      additional_data: [Q, [[G, 'exclude', 2, false, []]]],
+      # The record of type 9, for 239.1.1.1, left out; the TO_EX after it
+      # taken.
+      unknown_record_type: [Q, [['239.1.1.2', 'exclude', 3, false, []]]],
+      aux_data: [Q, [[G, 'exclude', 3, false, []]]],
+      no_router_alert: [Q, [[G, 'exclude', 3, false, []]]],
+      v1_report_without_router_alert: [Q, [[G, 'exclude', 1, false, []]]],
+      off_subnet_source: [Q, [[G, 'exclude', 3, false, []]]],
+      zero_source: [Q, [[G, 'exclude', 3, false, []]]],
+      # The SSM group's TO_EX ignored (RFC 4604 3.1), and its v2 Report.
+      ssm_exclude: [Q, []],
+      ssm_old_version: [Q, []],
+      # The sim elected; the version kept (9776 7.3.1).
+      old_querier: ["#{ME} v3 rv 3 qi 60", []],
+      # A v2 router keeps its own timers (docs/igmp.md).
+      newer_querier: ["#{ME} v2 rv 3 qi 60", []],
+      # QRV 0: the configured robustness, 3 (4.1.6); the QQI, 125, taken.
+      qrv_zero: ["#{ME} v3 rv 3 qi 125", []],
+      # QQIC 0: the default Query Interval, 125, not the configured 60
+      # (4.1.7); the QRV, 2, taken.
+      qqi_zero: ["#{ME} v3 rv 2 qi 125", []]
+    }.freeze
 
     # The RFC's action, as IGMP::Validation::RULES names it, in words.
     WORDS = {
@@ -222,6 +275,37 @@ module FaultMatrix
     end
 
     NOT_EXPECTED = 'not the state expected'
+    UNLIKE = "not pim4rd's state"
+
+    # What FRR did, as measured. FRR's pimd reports no findings and
+    # counts no drops: counted names the counters of
+    # `show ip igmp statistics` that moved, one per kind of message it
+    # read (reportV3, queryV2, unsupported...). as_expected as pim4rd's;
+    # like_pim4rd: whether FRR's state is pim4rd's, which a cell says
+    # also when the RFC leaves the entry to the receiver.
+    def frr_outcome(counted:, changed:, querier: nil, warned: false, as_expected: true, like_pim4rd: true)
+      parts = [counted.empty? ? 'nothing counted' : "counted #{counted.join(', ')}"]
+      parts << (changed ? 'state changed' : 'state unchanged')
+      parts << "querier #{querier}" if querier
+      parts << 'warned' if warned
+      parts << NOT_EXPECTED unless as_expected
+      parts << UNLIKE if as_expected && !like_pim4rd
+      parts.join('; ')
+    end
+
+    # Does FRR's +out+ do what the RFC expects of entry +e+? FRR names
+    # no finding, so its state says: the state the RFCs lead to, as
+    # pim4rd's column holds it (EXPECT), and a warning where the RFC
+    # asks for one. nil as agrees? answers nil.
+    def frr_agrees?(e, out)
+      return nil if out.nil? || out.start_with?('not run', 'not measured', "a host's")
+      return false if out.include?(NOT_EXPECTED)
+      return nil unless WORDS.key?(e[:action])
+
+      e[:action] == :warn ? out.include?('; warned') : true
+    end
+
+    def agree(key, e, out) = key == :frr ? frr_agrees?(e, out) : agrees?(e, out)
 
     # Does +out+ do what the RFC expects of entry +e+? nil when the RFC
     # says nothing, the entry is a host's, or the cell was not measured.
@@ -244,11 +328,70 @@ module FaultMatrix
                end
     end
 
-    def cell(e, out)
+    def cell(e, out, key = :pim4rd)
       return "a host's" if host?(e)
       return 'not measured' if out.nil?
 
-      agrees?(e, out) == false ? "**#{out}**" : out
+      agree(key, e, out) == false ? "**#{out}**" : out
+    end
+
+    # Where FRR's state is not pim4rd's: the state FRR showed, as
+    # EXPECT writes it.
+    def frr_states(run)
+      states = run['states'] || {}
+      return [] if states.empty?
+
+      lines = ['', '### Where FRR\'s state is not pim4rd\'s', '',
+               'Each entry whose state in FRR is not the one pim4rd\'s column',
+               'expects: FRR\'s querier line and groups, each group its address,',
+               'mode, compatibility, whether its timer was lowered, and its',
+               'sources with theirs; then what pim4rd\'s column expects.', '']
+      states.each do |name, s|
+        want = EXPECT.fetch(name.to_sym)
+        lines << "- `#{name}`: FRR #{s['querier']}, #{s['groups'].inspect}; pim4rd #{want[0]}, #{want[1].inspect}."
+      end
+      lines
+    end
+
+    # FRR's pimd against IGMP::Behaviour's scripts, as ldp4r's
+    # docs/fault-matrix.md has FRR's ldpd against LDP's.
+    def frr_behaviours(run)
+      lines = ['', "### FRR's pimd against the behaviours", '']
+      return lines << "Not run; `#{FRR_BEHAVIOURS_TEST}`, as root." unless run
+
+      lines << "#{FaultMatrix.run_line(run, FRR_BEHAVIOURS_TEST)}."
+      lines << ''
+      lines << "pim4r-sim runs each of `IGMP::Behaviour`'s scripts (`docs/igmp.md`,"
+      lines << '"Behaviours") against FRR\'s pimd alone on a LAN, a /16 so a'
+      lines << "crowd's hosts are on its subnet: FRR at 10.1.0.20, two hosts from"
+      lines << "10.1.0.30, a router script at 10.1.0.2, a crowd's hosts from"
+      lines << "10.1.1.0. FRR's timers are short, so a run takes minutes: a Query"
+      lines << 'Interval of 10 s, a robustness of 2, a Max Response Time of 5 s,'
+      lines << 'so a Group Membership Interval and an Older Host Present Interval'
+      lines << 'of 25 s, and a Last Member Query Time of 2 s. Before each script'
+      lines << "FRR's IGMP is made again and the sim's IGMP stopped. \"We expect\" is"
+      lines << 'what the script expects of a router with the RFC\'s default timers;'
+      lines << "the cell is what FRR did, with FRR's own timers beside it, read"
+      lines << 'from `show ip igmp interface`. A cell in bold differs from what the'
+      lines << 'RFC expects. The test records, and holds nothing.'
+      lines << ''
+      lines << '| Script | It | We expect | FRR pimd |'
+      lines << '| --- | --- | --- | --- |'
+      IGMP::Behaviour::SCRIPTS.each do |name, (_, it, expect, sections)|
+        lines << "| `#{name}` | #{it} | #{expect} (#{sections}) | #{run.dig('rows', name.to_s) || 'not measured'} |"
+      end
+      lines
+    end
+
+    # What FRR's pimd logged at informational for each entry: what it
+    # said of the messages it threw away.
+    def frr_logged(run)
+      logged = run['logged'] || {}
+      return [] if logged.empty?
+
+      lines = ['', '### What FRR logged', '', "FRR's pimd, at informational, for each entry that it logged:", '']
+      logged.each { |name, said| lines << "- `#{name}`: #{said.map { "\"#{_1}\"" }.join('; ')}." }
+      lines
     end
 
     def render(data)
@@ -268,7 +411,7 @@ module FaultMatrix
       lines << '```'
       lines << ''
       lines << "- pim4rd: #{run ? FaultMatrix.run_line(run, TEST) : 'not run'}."
-      lines << "- FRR pimd: #{data['frr'] ? FaultMatrix.run_line(data['frr'], 'step 7') : 'not run; step 7'}."
+      lines << "- FRR pimd: #{data['frr'] ? FaultMatrix.run_line(data['frr'], FRR_TEST) : 'not run; step 7'}."
       lines << ''
       lines << 'pim4r-sim (`docs/sim.md`) and pim4rd run in two network namespaces'
       lines << 'joined by a veth pair. pim4rd is 10.1.0.20, with IGMP on that'
@@ -308,6 +451,24 @@ module FaultMatrix
       lines << 'Group-and-Source-Specific Query lowers its source, and none of them'
       lines << 'is a finding, a drop or a warning.'
       lines << ''
+      lines << "FRR's column runs the same lab and the same messages, FRR's pimd"
+      lines << 'at 10.1.0.20, with `ip igmp` at the version the entry names,'
+      lines << '`robustness 3`, `query-interval 60`, and a Last Member Query'
+      lines << 'Interval of 5 s, three Queries. For each entry its IGMP is turned'
+      lines << 'off and on again, and the test waits until it is the querier with'
+      lines << "no group and its counters are still. FRR's pimd names no finding"
+      lines << 'and counts no drop: its cell says which counters of `show ip igmp'
+      lines << "statistics` moved, one per kind of message it read, then whether"
+      lines << 'its groups (`show ip igmp groups` and `sources`) or its querier'
+      lines << '(`show ip igmp interface`) changed, read as pimd\'s are, and whether'
+      lines << 'its log named a version. A cell whose state is not the one the RFCs'
+      lines << 'lead to says "not the state expected", in bold; an entry the RFC'
+      lines << 'leaves to the receiver says "not pim4rd\'s state" when FRR chose'
+      lines << 'otherwise, as does one the RFC lets a receiver discard'
+      lines << '(`no_router_alert` and `off_subnet_source`, RFC 9776 9.2), when FRR'
+      lines << "discarded it. FRR's column records, and holds nothing (amendment"
+      lines << "1's stage 4)."
+      lines << ''
       lines << "The two host entries are not a router's: pim4r-sim's hosts take"
       lines << 'them (`docs/sim.md`). A cell in bold differs from what the RFC'
       lines << 'expects. "record" means the RFC does not say what a receiver does:'
@@ -316,18 +477,20 @@ module FaultMatrix
       lines << "| Case | What | RFC expects | #{RECEIVERS.values.join(' | ')} |"
       lines << "| --- | --- | --- |#{' --- |' * RECEIVERS.size}"
       IGMP::Fault.catalog.each do |e|
-        row = RECEIVERS.keys.map { |k| cell(e, cells[k][e[:name].to_s]) }
+        row = RECEIVERS.keys.map { |k| cell(e, cells[k][e[:name].to_s], k) }
         lines << "| `#{e[:name]}` | #{e[:description]} | #{expects(e)} (#{e[:rfc].sub('RFC ', '')}) | #{row.join(' | ')} |"
       end
       lines << ''
       differ = IGMP::Fault.catalog.flat_map do |e|
-        RECEIVERS.filter_map { |k, label| "#{label} on `#{e[:name]}`" if agrees?(e, cells[k][e[:name].to_s]) == false }
+        RECEIVERS.filter_map { |k, label| "#{label} on `#{e[:name]}`" if agree(k, e, cells[k][e[:name].to_s]) == false }
       end
       lines << if differ.empty?
                  'Every receiver run does what the RFC expects in every case it was given.'
                else
                  "Differs from the RFC: #{differ.join(', ')}."
                end
+      lines.concat(frr_states(data['frr']), frr_logged(data['frr'])) if data['frr']
+      lines.concat(frr_behaviours(data['frr_behaviours']))
       lines
     end
   end

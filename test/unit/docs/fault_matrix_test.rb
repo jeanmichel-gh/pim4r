@@ -38,8 +38,10 @@ class FaultMatrixDoc_Test < Test::Unit::TestCase
     igmp ? rest.to_s : pim
   end
 
+  # A section's catalog rows: IGMP's before its behaviours' table.
   def rows(igmp: false)
-    section(igmp: igmp).lines.grep(/\A\| `/).to_h { |l| [l[/\A\| `([^`]+)`/, 1], l.split('|').map(&:strip)] }
+    text = section(igmp: igmp).split(/^### FRR's pimd against the behaviours$/, 2).first
+    text.lines.grep(/\A\| `/).to_h { |l| [l[/\A\| `([^`]+)`/, 1], l.split('|').map(&:strip)] }
   end
 
   def test_every_catalog_entry_has_a_row
@@ -156,6 +158,71 @@ class FaultMatrixDoc_Test < Test::Unit::TestCase
                  'record, and the state the test expects not left'
     assert_nil FaultMatrix::Igmp.agrees?(e[:general_query_not_all_systems], "a host's"), "a host's"
     assert_nil FaultMatrix::Igmp.agrees?(e[:bad_checksum], nil)
+  end
+
+  # ---- FRR's column of IGMP's section (igmp.md step 7)
+
+  # Each router entry measured; a host's entry not FRR's. FRR's column
+  # records: a cell may differ from the RFC, in bold.
+  def test_igmp_frrs_column_is_measured
+    IGMP::Fault.catalog.each do |e|
+      cell = rows(igmp: true)[e[:name].to_s][5]
+      if FaultMatrix::Igmp.host?(e)
+        assert_equal "a host's", cell, e[:name].to_s
+      else
+        assert_match(/\A(\*\*)?(nothing counted|counted [a-zA-Z0-9]+(, [a-zA-Z0-9]+)*); state (un)?changed/, cell,
+                     e[:name].to_s)
+        bold = FaultMatrix::Igmp.frr_agrees?(e, cell.delete('*')) == false
+        assert_equal bold, cell.start_with?('**'), "#{e[:name]}: #{cell}"
+      end
+    end
+  end
+
+  def test_the_igmp_frr_column_names_what_ran
+    run = FaultMatrix.load.dig('igmp', 'frr')
+    assert_match(/\A\d{4}-\d\d-\d\d\z/, run['date'])
+    assert_match(/FRRouting 10\.\d+\.\d+.*; pim4r \d+\.\d+\.\d+, Ruby /, run['versions'])
+    assert_match(%r{^- FRR pimd: `test/matrix/igmp_fault_matrix_frr_test.rb`, #{run['date']}}, section(igmp: true))
+    run['states'].each_key { assert_match(/^- `#{_1}`: FRR /, section(igmp: true), _1) }
+    run['logged'].each_key { assert_match(/^- `#{_1}`: "/, section(igmp: true), _1) }
+  end
+
+  # What Igmp.frr_agrees? reads in FRR's cells, which name no finding:
+  # the state, and a warning where the RFC asks one.
+  def test_igmp_frr_agrees_reads_its_cells
+    e = ->(name) { IGMP::Fault.entry(name) }
+    assert_true FaultMatrix::Igmp.frr_agrees?(e[:bad_checksum], 'nothing counted; state unchanged')
+    assert_false FaultMatrix::Igmp.frr_agrees?(e[:bad_checksum], 'counted reportV3; state changed; not the state expected')
+    assert_true FaultMatrix::Igmp.frr_agrees?(e[:old_querier],
+                                              'counted queryV2; state changed; querier 10.1.0.9 v3 rv 3 qi 60; warned')
+    assert_false FaultMatrix::Igmp.frr_agrees?(e[:old_querier],
+                                               'counted queryV2; state changed; querier 10.1.0.9 v3 rv 3 qi 60')
+    assert_false FaultMatrix::Igmp.frr_agrees?(e[:old_querier], 'counted queryV2; state unchanged; warned; not the state expected')
+    assert_nil FaultMatrix::Igmp.frr_agrees?(e[:query_source_count], "counted queryV3; state changed; not pim4rd's state"),
+               'record'
+    assert_nil FaultMatrix::Igmp.frr_agrees?(e[:general_query_not_all_systems], "a host's")
+    assert_equal "counted reportV3; state unchanged; not pim4rd's state",
+                 FaultMatrix::Igmp.frr_outcome(counted: ['reportV3'], changed: false, like_pim4rd: false)
+    assert_equal 'nothing counted; state unchanged; not the state expected',
+                 FaultMatrix::Igmp.frr_outcome(counted: [], changed: false, as_expected: false, like_pim4rd: false)
+    assert_equal '**nothing counted; state unchanged; not the state expected**',
+                 FaultMatrix::Igmp.cell(e[:off_subnet_source], 'nothing counted; state unchanged; not the state expected', :frr)
+  end
+
+  # Each behaviour a row, measured against FRR, saying what the script
+  # expects as IGMP::Behaviour does.
+  def test_igmp_frr_behaviours_have_a_row_each
+    part = section(igmp: true).split(/^### FRR's pimd against the behaviours$/, 2)[1]
+    assert part, 'the behaviours section'
+    got = part.lines.grep(/\A\| `/).to_h { |l| [l[/\A\| `([^`]+)`/, 1], l.split('|').map(&:strip)] }
+    assert_equal IGMP::Behaviour.names.map(&:to_s), got.keys
+    IGMP::Behaviour::SCRIPTS.each do |name, (_, it, expect, sections)|
+      assert_equal [it, "#{expect} (#{sections})"], got[name.to_s][2, 2], name.to_s
+      refute_equal 'not measured', got[name.to_s][4], name.to_s
+    end
+    run = FaultMatrix.load.dig('igmp', 'frr_behaviours')
+    assert_match(/FRRouting 10\.\d+\.\d+.*; pim4r \d+\.\d+\.\d+, Ruby /, run['versions'])
+    assert_match(%r{^`test/matrix/igmp_behaviour_frr_test.rb`, #{run['date']}}, part)
   end
 
   def test_a_cell_that_differs_is_bold

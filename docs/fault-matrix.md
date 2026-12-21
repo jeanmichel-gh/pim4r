@@ -87,7 +87,7 @@ sudo env "PATH=$PATH" PIM4R_MATRIX_DOC=1 bundle exec ruby -I. test/matrix/igmp_f
 ```
 
 - pim4rd: `test/matrix/igmp_fault_matrix_test.rb`, 2026-12-20, Linux 7.0.0-48-generic, pim4r 0.1.0, Ruby 3.3.8.
-- FRR pimd: not run; step 7.
+- FRR pimd: `test/matrix/igmp_fault_matrix_frr_test.rb`, 2026-12-21, Linux 7.0.0-48-generic, quay.io/frrouting/frr:10.7.1 quay.io/frrouting/frr@sha256:e995beaa50fdc9edb35eadcfefa29b7f062cc06f2b812613789b68fa541554d2, FRRouting 10.7.1_git; pim4r 0.1.0, Ruby 3.3.8.
 
 pim4r-sim (`docs/sim.md`) and pim4rd run in two network namespaces
 joined by a veth pair. pim4rd is 10.1.0.20, with IGMP on that
@@ -127,6 +127,24 @@ General Query from the sim makes it querier with its QRV and QQI, a
 Group-and-Source-Specific Query lowers its source, and none of them
 is a finding, a drop or a warning.
 
+FRR's column runs the same lab and the same messages, FRR's pimd
+at 10.1.0.20, with `ip igmp` at the version the entry names,
+`robustness 3`, `query-interval 60`, and a Last Member Query
+Interval of 5 s, three Queries. For each entry its IGMP is turned
+off and on again, and the test waits until it is the querier with
+no group and its counters are still. FRR's pimd names no finding
+and counts no drop: its cell says which counters of `show ip igmp
+statistics` moved, one per kind of message it read, then whether
+its groups (`show ip igmp groups` and `sources`) or its querier
+(`show ip igmp interface`) changed, read as pimd's are, and whether
+its log named a version. A cell whose state is not the one the RFCs
+lead to says "not the state expected", in bold; an entry the RFC
+leaves to the receiver says "not pim4rd's state" when FRR chose
+otherwise, as does one the RFC lets a receiver discard
+(`no_router_alert` and `off_subnet_source`, RFC 9776 9.2), when FRR
+discarded it. FRR's column records, and holds nothing (amendment
+1's stage 4).
+
 The two host entries are not a router's: pim4r-sim's hosts take
 them (`docs/sim.md`). A cell in bold differs from what the RFC
 expects. "record" means the RFC does not say what a receiver does:
@@ -134,26 +152,86 @@ the matrix records it.
 
 | Case | What | RFC expects | pim4rd | FRR pimd |
 | --- | --- | --- | --- | --- |
-| `bad_checksum` | a v3 Report whose checksum is 0x1234 | discard (9776 4.1.2, 4.2.2; RFC 2236 2.3) | bad_checksum, dropped; state unchanged | not measured |
-| `unknown_type` | a message of type 0x30, which IGMP does not define | ignore the message (9776 4) | unknown_type, dropped; state unchanged | not measured |
-| `bad_query_length` | a Query of 10 octets, which no version has | ignore the message (9776 7.1) | bad_query_length, dropped; state unchanged | not measured |
-| `truncated` | a v3 Report of 6 octets, cut before its Number of Group Records | discard (9776 4.1, 4.2; RFC 2236 2) | truncated, dropped; state unchanged | not measured |
-| `query_source_count` | a v3 Query whose Number of Sources is 5, with 1 there | record (9776 4.1.8, 4.2.4) | bad_length; state changed; querier 10.1.0.20 v3 rv 2 qi 60 | not measured |
-| `report_record_count` | a v3 Report whose Number of Group Records is 3, with 1 there | record (9776 4.1.8, 4.2.4) | bad_length; state changed | not measured |
-| `additional_data` | a v2 Report with 4 octets after its fields | ignore the extra octets, use the rest (9776 4.1.10, 4.2.12; RFC 2236 2.5) | additional_data; state changed | not measured |
-| `unknown_record_type` | a v3 Report with a record of type 9 | ignore the record (9776 4.2.13) | unknown_record_type; state changed | not measured |
-| `aux_data` | a v3 Report whose record has 4 octets of auxiliary data | ignore the extra octets, use the rest (9776 4.2.7, 4.2.11) | aux_data; state changed | not measured |
-| `no_router_alert` | a v3 Report without the Router Alert | accept (9776 9.2, 9.3) | no_router_alert; state changed | not measured |
-| `v1_report_without_router_alert` | a v1 Report without the Router Alert, as RFC 1112 hosts send | accept (9776 9.2) | no_router_alert; state changed | not measured |
-| `off_subnet_source` | a v3 Report from 10.99.0.8, on none of the receiver's subnets | accept (9776 9.2, 9.3) | off_subnet_source; state changed | not measured |
-| `zero_source` | a v3 Report from 0.0.0.0 | accept (9776 4.2.14, 9.2, 9.3) | zero_source; state changed | not measured |
-| `ssm_exclude` | a v3 Report's TO_EX for 232.1.1.1, in the SSM range | ignore the record (4604 3.1) | ssm_exclude; state unchanged | not measured |
-| `ssm_old_version` | a v2 Report for 232.1.1.1, in the SSM range | ignore the message (4604 3.5, 3.7) | ssm_old_version, dropped; state unchanged | not measured |
-| `old_querier` | a v2 General Query, to a router configured for v3 | a warning, its version kept (9776 7.3.1; RFC 4604 3.6) | old_querier; state changed; querier 10.1.0.9 v3 rv 3 qi 60; warned | not measured |
-| `newer_querier` | a v3 General Query, to a router configured for v2 | a warning, its version kept (9776 7.3.1) | newer_querier; state changed; querier 10.1.0.9 v2 rv 3 qi 60; warned | not measured |
-| `qrv_zero` | a v3 General Query with QRV 0 | the default for the field's 0 (9776 4.1.6) | qrv_zero; state changed; querier 10.1.0.9 v3 rv 3 qi 125 | not measured |
-| `qqi_zero` | a v3 General Query with QQIC 0 | the default for the field's 0 (9776 4.1.7, 8.2) | qqi_zero; state changed; querier 10.1.0.9 v3 rv 2 qi 125 | not measured |
+| `bad_checksum` | a v3 Report whose checksum is 0x1234 | discard (9776 4.1.2, 4.2.2; RFC 2236 2.3) | bad_checksum, dropped; state unchanged | nothing counted; state unchanged |
+| `unknown_type` | a message of type 0x30, which IGMP does not define | ignore the message (9776 4) | unknown_type, dropped; state unchanged | nothing counted; state unchanged |
+| `bad_query_length` | a Query of 10 octets, which no version has | ignore the message (9776 7.1) | bad_query_length, dropped; state unchanged | nothing counted; state unchanged |
+| `truncated` | a v3 Report of 6 octets, cut before its Number of Group Records | discard (9776 4.1, 4.2; RFC 2236 2) | truncated, dropped; state unchanged | nothing counted; state unchanged |
+| `query_source_count` | a v3 Query whose Number of Sources is 5, with 1 there | record (9776 4.1.8, 4.2.4) | bad_length; state changed; querier 10.1.0.20 v3 rv 2 qi 60 | counted queryV3; state changed; querier 10.1.0.9 v3 rv 2 qi 125; not pim4rd's state |
+| `report_record_count` | a v3 Report whose Number of Group Records is 3, with 1 there | record (9776 4.1.8, 4.2.4) | bad_length; state changed | counted reportV3; state unchanged; not pim4rd's state |
+| `additional_data` | a v2 Report with 4 octets after its fields | ignore the extra octets, use the rest (9776 4.1.10, 4.2.12; RFC 2236 2.5) | additional_data; state changed | counted reportV2; state changed |
+| `unknown_record_type` | a v3 Report with a record of type 9 | ignore the record (9776 4.2.13) | unknown_record_type; state changed | counted reportV3; state changed |
+| `aux_data` | a v3 Report whose record has 4 octets of auxiliary data | ignore the extra octets, use the rest (9776 4.2.7, 4.2.11) | aux_data; state changed | counted reportV3; state changed |
+| `no_router_alert` | a v3 Report without the Router Alert | accept (9776 9.2, 9.3) | no_router_alert; state changed | counted reportV3; state changed |
+| `v1_report_without_router_alert` | a v1 Report without the Router Alert, as RFC 1112 hosts send | accept (9776 9.2) | no_router_alert; state changed | **counted reportV1; state changed; not the state expected** |
+| `off_subnet_source` | a v3 Report from 10.99.0.8, on none of the receiver's subnets | accept (9776 9.2, 9.3) | off_subnet_source; state changed | nothing counted; state unchanged; not pim4rd's state |
+| `zero_source` | a v3 Report from 0.0.0.0 | accept (9776 4.2.14, 9.2, 9.3) | zero_source; state changed | counted reportV3; state changed |
+| `ssm_exclude` | a v3 Report's TO_EX for 232.1.1.1, in the SSM range | ignore the record (4604 3.1) | ssm_exclude; state unchanged | counted reportV3; state unchanged |
+| `ssm_old_version` | a v2 Report for 232.1.1.1, in the SSM range | ignore the message (4604 3.5, 3.7) | ssm_old_version, dropped; state unchanged | counted reportV2; state unchanged |
+| `old_querier` | a v2 General Query, to a router configured for v3 | a warning, its version kept (9776 7.3.1; RFC 4604 3.6) | old_querier; state changed; querier 10.1.0.9 v3 rv 3 qi 60; warned | **counted queryV2; state unchanged; warned; not the state expected** |
+| `newer_querier` | a v3 General Query, to a router configured for v2 | a warning, its version kept (9776 7.3.1) | newer_querier; state changed; querier 10.1.0.9 v2 rv 3 qi 60; warned | **counted queryV3; state unchanged; warned; not the state expected** |
+| `qrv_zero` | a v3 General Query with QRV 0 | the default for the field's 0 (9776 4.1.6) | qrv_zero; state changed; querier 10.1.0.9 v3 rv 3 qi 125 | counted queryV3; state changed; querier 10.1.0.9 v3 rv 3 qi 125 |
+| `qqi_zero` | a v3 General Query with QQIC 0 | the default for the field's 0 (9776 4.1.7, 8.2) | qqi_zero; state changed; querier 10.1.0.9 v3 rv 2 qi 125 | **counted queryV3; state changed; querier 10.1.0.9 v3 rv 2 qi 60; not the state expected** |
 | `general_query_not_all_systems` | a v3 General Query to 224.0.0.2, at a host | ignore the message (9776 9.1) | a host's | a host's |
 | `query_without_router_alert` | a v3 General Query without the Router Alert, at a host | ignore the message (9776 9.1) | a host's | a host's |
 
-Every receiver run does what the RFC expects in every case it was given.
+Differs from the RFC: FRR pimd on `v1_report_without_router_alert`, FRR pimd on `old_querier`, FRR pimd on `newer_querier`, FRR pimd on `qqi_zero`.
+
+### Where FRR's state is not pim4rd's
+
+Each entry whose state in FRR is not the one pim4rd's column
+expects: FRR's querier line and groups, each group its address,
+mode, compatibility, whether its timer was lowered, and its
+sources with theirs; then what pim4rd's column expects.
+
+- `query_source_count`: FRR 10.1.0.9 v3 rv 2 qi 125, [["239.1.1.1", "include", 3, false, [["10.9.9.10", false], ["10.9.9.9", false]]]]; pim4rd 10.1.0.20 v3 rv 2 qi 60, [["239.1.1.1", "include", 3, false, [["10.9.9.9", true], ["10.9.9.10", false]]]].
+- `report_record_count`: FRR 10.1.0.20 v3 rv 3 qi 60, []; pim4rd 10.1.0.20 v3 rv 3 qi 60, [["239.1.1.1", "exclude", 3, false, []]].
+- `v1_report_without_router_alert`: FRR 10.1.0.20 v3 rv 3 qi 60, [["239.1.1.1", "include", 3, false, []]]; pim4rd 10.1.0.20 v3 rv 3 qi 60, [["239.1.1.1", "exclude", 1, false, []]].
+- `off_subnet_source`: FRR 10.1.0.20 v3 rv 3 qi 60, []; pim4rd 10.1.0.20 v3 rv 3 qi 60, [["239.1.1.1", "exclude", 3, false, []]].
+- `old_querier`: FRR 10.1.0.20 v3 rv 3 qi 60, []; pim4rd 10.1.0.9 v3 rv 3 qi 60, [].
+- `newer_querier`: FRR 10.1.0.20 v2 rv 3 qi 60, []; pim4rd 10.1.0.9 v2 rv 3 qi 60, [].
+- `qqi_zero`: FRR 10.1.0.9 v3 rv 2 qi 60, []; pim4rd 10.1.0.9 v3 rv 2 qi 125, [].
+
+### What FRR logged
+
+FRR's pimd, at informational, for each entry that it logged:
+
+- `bad_checksum`: "Invalid checksum received 1234, calculated e9fb"; "Recv IGMPv3 report from 10.1.0.9 on veth0 with invalid checksum".
+- `unknown_type`: "IGMP message size=4 shorter than minimum=8".
+- `bad_query_length`: "Unknown IGMP query version".
+- `truncated`: "IGMP message size=6 shorter than minimum=8".
+- `query_source_count`: "IGMP query v3 from 10.1.0.9 on veth0 truncated source list: sources=5 max=1 len=16".
+- `report_record_count`: "Recv IGMP report v3 from 10.1.0.9 on veth0: too many group records: groups=3 max=1 len=16".
+- `unknown_record_type`: "Recv IGMP report v3 from 10.1.0.9 on veth0: unknown record type: type=9".
+- `old_querier`: "Recv IGMP query v2 from 10.1.0.9 on veth0 but we are using v3, please configure all PIM routers on this subnet to use the same IGMP version".
+- `newer_querier`: "Recv IGMP query v3 from 10.1.0.9 on veth0 but we are using v2, please configure all PIM routers on this subnet to use the same IGMP version".
+
+### FRR's pimd against the behaviours
+
+`test/matrix/igmp_behaviour_frr_test.rb`, 2026-12-21, Linux 7.0.0-48-generic, quay.io/frrouting/frr:10.7.1 quay.io/frrouting/frr@sha256:e995beaa50fdc9edb35eadcfefa29b7f062cc06f2b812613789b68fa541554d2, FRRouting 10.7.1_git; pim4r 0.1.0, Ruby 3.3.8.
+
+pim4r-sim runs each of `IGMP::Behaviour`'s scripts (`docs/igmp.md`,
+"Behaviours") against FRR's pimd alone on a LAN, a /16 so a
+crowd's hosts are on its subnet: FRR at 10.1.0.20, two hosts from
+10.1.0.30, a router script at 10.1.0.2, a crowd's hosts from
+10.1.1.0. FRR's timers are short, so a run takes minutes: a Query
+Interval of 10 s, a robustness of 2, a Max Response Time of 5 s,
+so a Group Membership Interval and an Older Host Present Interval
+of 25 s, and a Last Member Query Time of 2 s. Before each script
+FRR's IGMP is made again and the sim's IGMP stopped. "We expect" is
+what the script expects of a router with the RFC's default timers;
+the cell is what FRR did, with FRR's own timers beside it, read
+from `show ip igmp interface`. A cell in bold differs from what the
+RFC expects. The test records, and holds nothing.
+
+| Script | It | We expect | FRR pimd |
+| --- | --- | --- | --- |
+| `silent_leave` | a host goes without a Leave | the group times out after the Group Membership Interval, 270 s (9776 8.4) | group gone 25.1 s after the hosts forgot it; FRR's Group Membership Interval 25.0 s |
+| `old_host` | a host speaks v2 | the group goes to v2 mode, and back to v3 260 s after the last v2 Report (9776 7.3.2, 8.13) | v2 mode while the hosts spoke v2; **still v2 55.3 s after they spoke v3, 19 v3 Reports read**; FRR's Older Host Present Interval 25.0 s |
+| `ssm_v2` | a v2 Report for an SSM group, as Linux sends | ignored (4604 3.5) | ignored: no 232.1.1.1 group, the v2 Report read |
+| `lower_querier` | a router with a lower address queries | it becomes querier; we stop querying until 255 s without its Queries (9776 6.6.2) | 10.1.0.2 querier after 0.1 s, its QQI of 125 s taken; **FRR querier again 22.4 s after the script stopped**; FRR's Other Querier Present Interval then 252.5 s |
+| `old_querier` | a querier speaks v2 while we are configured for v3 | a rate-limited warning, our version stays 3; from a lower address it is querier, and we query v3 again once its Other Querier Present timer runs out (9776 7.3.1, 6.6.2) | **FRR stays querier, v3**; 1 v2 Queries read, 1 warnings |
+| `query_storm` | many Group-and-Source Specific Queries with long source lists | with S clear, every router lowers the listed sources' timers to the Last Member Query Time and the sources go unless a host reports them; with S set, no timer changes (9776 4.1.5, 6.6.1, 9.1) | 10.9.9.9 lowered to 1 s, 10.9.9.10 at least 24 s; sources kept 10.9.9.10, 10.9.9.9, the hosts answering; querier 10.1.0.2; FRR's LMQT 2.0 s |
+| `slow_querier` | a lower router queries with a QQIC of 60 s and a QRV of 3 | we adopt both: a Group Membership Interval of 200 s, an Other Querier Present Interval of 185 s (9776 4.1.6, 4.1.7, 8.4, 8.5) | 10.1.0.2 querier; FRR's robustness 3, Query Interval 60 s, Group Membership Interval 185.0 s, Other Querier Present Interval 182.5 s, LMQT 2.0 s |
+| `old_v1_host` | a host speaks v1 | the group goes to v1 mode and ignores Leaves until 260 s after the last v1 Report (9776 7.3.2, Table 12) | **v3 mode** while the hosts spoke v1; kept 5.1 s after a v3 leave, v3 |
+| `churn` | hosts join and leave many groups fast | every change reaches PIM, and state is the same as a slow run (9776 6.4) | 100 changes; FRR's groups the hosts' 7 |
+| `crowd` | many hosts, each answering every Query | the group table holds; the time to answer is recorded (9776 5.2, 8.14.3) | 239.2.2.2 learned 0.2 s after the start; 2280 v3 Reports read in one Query Interval of 10 s; the group held |
