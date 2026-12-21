@@ -64,6 +64,9 @@ module PIM
       # routescope docs/design/pim-sm.md, "Its API": what step 4f
       # answers, with 4g's show.mfc, the kernel's forwarding, and 5b's
       # show.bsr; config.* and clear.mroutes are not built yet.
+      # policy.spt_switch and show.policy are routescope's
+      # docs/design/multicast-sources.md, topic 0: the SPT policy changed
+      # while pim4rd runs, as isisd's policy.ti_lfa is, outside config.*.
       METHODS = {
         'api.info' => ->(a, _p) { a.info },
         'show.neighbors' => ->(a, p) { a.on_core { |c| c.neighbors_view.select { p['interface'].nil? || _1[:interface] == p['interface'] } } },
@@ -79,7 +82,12 @@ module PIM
         'show.igmp_interfaces' => ->(a, p) { a.on_core { |c| c.igmp_interfaces_view.select { p['interface'].nil? || _1[:interface] == p['interface'] } } },
         'show.igmp_groups' => ->(a, p) { a.on_core { |c| c.igmp_groups_view(interface: p['interface'], group: p['group']) } },
         'show.igmp_stats' => ->(a, p) { a.on_core { |c| c.igmp_stats_view.select { p['interface'].nil? || _1[:interface] == p['interface'] } } },
-        'clear.igmp' => ->(a, p) { a.clear_igmp(p) }
+        'clear.igmp' => ->(a, p) { a.clear_igmp(p) },
+        'show.policy' => ->(a, _p) { a.on_core(&:policy_view) },
+        'policy.spt_switch' => lambda do |a, p|
+          value = p.fetch('value') { raise ArgumentError, 'policy.spt_switch needs value: first_packet or never' }
+          a.on_core { |c| c.set_spt_switch(value) }
+        end
       }.freeze
       STREAM_METHODS = %w[events.subscribe events.unsubscribe].freeze
 

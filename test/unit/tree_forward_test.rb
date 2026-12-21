@@ -136,6 +136,41 @@ class TreeForward_Test < Test::Unit::TestCase
     assert_false @tree.spt_bit(S, G), 'the packet came on the RP tree'
   end
 
+  # The policy changed while the Tree runs (pim4rd's policy.spt_switch):
+  # held on the RP tree, the next packet after first_packet starts the
+  # switch.
+  def test_first_packet_after_never_switches_on_the_next_packet
+    setup(spt_switch: :never)
+    receivers
+    data(10, interface: 'eth0')
+    assert_nil @tree.keepalive_timer(S, G), 'held on the RP tree'
+    @tree.spt_switch = :first_packet
+    acts = data(11, interface: 'eth0')
+    assert_equal 221, @tree.keepalive_timer(S, G)
+    assert_equal ["(#{S},#{G}) upstream: not_joined -> joined"], ups(acts)
+  end
+
+  # never after the switch leaves the entry where it is: the policy is
+  # asked of an entry not yet switched, and this one's Keepalive Timer
+  # runs.
+  def test_never_after_the_switch_keeps_the_entry_on_the_spt
+    receivers
+    data(10, interface: 'eth0')
+    data(11, interface: 'eth2')
+    assert @tree.spt_bit(S, G)
+    @tree.spt_switch = :never
+    acts = data(12, interface: 'eth2')
+    assert_equal ["forward (#{S},#{G}) from eth2 on [eth1]"], forwards(acts)
+    assert @tree.spt_bit(S, G)
+    assert_equal [], ups(acts)
+  end
+
+  def test_a_policy_it_does_not_know_is_refused
+    setup
+    assert_raise(ArgumentError) { @tree.spt_switch = :later }
+    assert_equal :first_packet, @tree.spt_switch
+  end
+
   # No local receiver wants S: CheckSwitchToSpt's first term is NULL,
   # even when a downstream router's Join(*,G) forwards the packet.
   def test_a_router_downstream_starts_no_switch

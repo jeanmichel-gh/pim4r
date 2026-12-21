@@ -274,6 +274,21 @@ class DaemonCore_Test < Test::Unit::TestCase
     assert_equal %i[mrib producers], told
   end
 
+  # A change of the SPT policy is a policy event with the value, the one
+  # before and the file's; the same value again is none.
+  def test_a_spt_policy_change_is_an_event
+    seq = @b.events.seq
+    assert_equal({ spt_switch: 'never', was: 'first_packet', file: 'first_packet' }, @b.set_spt_switch('never'))
+    ev = @b.events.since(seq)
+    assert_equal [:policy], ev.map(&:kind)
+    assert_equal 'spt_switch: first_packet -> never', ev.first.message
+    assert_equal({ spt_switch: 'never', was: 'first_packet', file: 'first_packet' }, ev.first.data)
+    @b.set_spt_switch(:never)
+    assert_equal 1, @b.events.since(seq).size, 'the same value again is no event'
+    assert_raise(ArgumentError) { @b.set_spt_switch('sometimes') }
+    assert_equal :never, @b.tree.spt_switch
+  end
+
   def test_the_configuration_is_the_file
     assert_equal({ 'eth1' => B, 'eth2' => '10.0.98.1' }, @b.configuration[:interfaces].transform_values { _1[:address] })
     assert_equal [{ interface: 'eth2', group: G, source: S }], @b.configuration[:static_joins]

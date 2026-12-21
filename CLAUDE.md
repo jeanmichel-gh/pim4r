@@ -612,6 +612,7 @@ joins.
 | IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the receiver LANs with `PIM::Tree` and the property with losses, #43 |
 | IGMP, `igmp.md`'s step 7: FRR's behaviour | Built, #50: FRR's column of IGMP's fault matrix and FRR against the ten behaviours, `test/matrix/igmp_fault_matrix_frr_test.rb` and `igmp_behaviour_frr_test.rb`, in CI's `frr-behaviour` job; `docs/igmp.md`, "FRR's behaviour" |
 | 10. FRR's behaviour: its column of the fault matrix | Last; may be deferred or skipped |
+| routescope's multicast bench, topic 0: the SPT policy while pim4rd runs | In this pull request: `policy.spt_switch` and `show.policy`, a `policy` event, `docs/daemon.md`, "The SPT policy while it runs"; routescope `docs/design/multicast-sources.md`, approved 2026-12-21 |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
 Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
@@ -987,3 +988,6 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   Rule 8's rebase is not done, as for #45 and #48: `master`'s four
   merges are not on `develop-pim4r`, and the merge's tree is
   `develop-pim4r`'s own.
+- 2026-12-21: routescope's multicast bench, topic 0, opened into
+  `develop-pim4r`: `policy.spt_switch` and `show.policy`, outside
+  `config.*`, which `pim-sm.md` keeps for the candidate and commit.
