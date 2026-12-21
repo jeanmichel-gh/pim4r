@@ -408,6 +408,31 @@ module PIM
 
       def configuration = @config.to_hash
 
+      # policy.spt_switch: SwitchToSptDesired's policy changed while
+      # pim4rd runs (RFC 7761 4.2.1), :first_packet or :never, checked as
+      # the file's is. It holds from the next packet of an entry not yet
+      # on the source tree; an entry already there stays. The file's value
+      # is kept apart, so show.policy can say the two differ and a reset
+      # can set it back. A change is a policy event; the same value again
+      # is none.
+      def set_spt_switch(value)
+        v = value.to_s
+        choices = Tree::SPT_SWITCH.map(&:to_s)
+        raise ArgumentError, "policy.spt_switch: value is #{choices.join(' or ')}, not #{v.inspect}" unless choices.include?(v)
+
+        was = @tree.spt_switch
+        @tree.spt_switch = v.to_sym
+        answer = { spt_switch: v, was: was.to_s, file: @config.spt_switch.to_s }
+        publish(:policy, "spt_switch: #{was} -> #{v}", data: answer) unless was == v.to_sym
+        answer
+      end
+
+      # show.policy: the policies in use, and the file's beside them.
+      def policy_view
+        { spt_switch: @tree.spt_switch.to_s, file: { spt_switch: @config.spt_switch.to_s },
+          changed: @tree.spt_switch != @config.spt_switch }
+      end
+
       def igmp_interfaces_view = @igmp.interfaces_view(now)
 
       def igmp_groups_view(interface: nil, group: nil) = @igmp.groups_view(now, interface: interface, group: group)

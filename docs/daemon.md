@@ -173,6 +173,8 @@ Unix socket. bgp4rd, isisd and ldp4rd answer in the same form.
 | `show.igmp_groups` | each group on each IGMP interface: its mode, group timer, compatibility mode, last reporter, whether it is SSM, its sources with their timers and whether each is forwarded, and the membership given to PIM; `interface=`, `group=` |
 | `show.igmp_stats` | by interface: the messages received and sent, by version and type, those dropped, the link-local records left out, and the findings, by name |
 | `clear.igmp` | `interface=` and maybe `group=`: that group's state dropped, or every group's, and a General Query from the querier; answers how many groups went |
+| `show.policy` | the policies in use, the file's beside them, and whether they differ: today `spt_switch` |
+| `policy.spt_switch` | `value=first_packet` or `value=never`: SwitchToSptDesired's policy changed while pim4rd runs (RFC 7761 4.2.1); answers the value, the one before and the file's |
 | `events.subscribe` | a stream of events: `kinds=`, `since=` |
 
 Times are seconds from now. Later steps add `config.*` and
@@ -186,10 +188,58 @@ or a Bootstrap or C-RP-Adv dropped), `rp` (an RP from the BSR added,
 changed, removed or expired), `igmp` (a group joined, changed or left
 on an interface, the querier changed, an older Query heard, a group's
 compatibility mode or the timers in use changed, a group left out by
-`max_groups`; its `data` has `interface` and `event`) and `overflow`.
+`max_groups`; its `data` has `interface` and `event`), `policy` (a
+policy changed by `policy.spt_switch`: its `data` has the value, the one
+before and the file's) and `overflow`.
 IGMP's findings are of kind `finding`, with `protocol: igmp`.
 Each event has bgp4rd's shape: `seq`, `time`, `level`, `kind`, `peer`,
 `message` and `data`. pim4rd logs each one too.
+
+## The SPT policy while it runs
+
+`spt_switch` in the file says when a last-hop router leaves the RP
+tree: `first_packet`, the default, or `never`, RFC 7761 4.2.1's
+"infinite threshold". `policy.spt_switch` changes it while pim4rd
+runs, as isisd's `policy.ti_lfa` changes TI-LFA, so a lab can hold its
+traffic on the RP tree and then let it switch (routescope
+`docs/design/multicast-sources.md`).
+
+```sh
+pim4r-cli policy.spt_switch value=never
+```
+
+```json
+{
+  "spt_switch": "never",
+  "was": "first_packet",
+  "file": "first_packet"
+}
+```
+
+```sh
+pim4r-cli show.policy
+```
+
+```json
+{
+  "spt_switch": "never",
+  "file": {
+    "spt_switch": "first_packet"
+  },
+  "changed": true
+}
+```
+
+- The new policy is asked on the next packet of an entry not yet on
+  the source tree. So `first_packet` after `never` switches on the
+  next packet from the RP tree, and `never` after a switch leaves an
+  entry on the source tree where it is.
+- The file is not changed: `show.configuration` still answers the
+  file's value, and a restart starts from it. To go back, set the
+  file's value, which `show.policy` names.
+- Each change is a `policy` event. The same value again is none.
+- A value other than `first_packet` or `never` is refused, and nothing
+  changes.
 
 ## Its answers
 
