@@ -60,11 +60,33 @@ class DaemonApi_Test < Test::Unit::TestCase
   def test_api_info_for_routescopes_contract
     r = call('api.info')['result']
     assert_equal PIM::VERSION, r['version']
-    assert_equal %w[api.info clear.igmp events.subscribe events.unsubscribe show.bsr show.configuration
-                    show.igmp_groups show.igmp_interfaces show.igmp_stats show.interfaces show.mfc
-                    show.mroutes show.neighbors show.rp show.rpf], r['methods']
+    assert_equal %w[api.info clear.igmp events.subscribe events.unsubscribe policy.spt_switch show.bsr
+                    show.configuration show.igmp_groups show.igmp_interfaces show.igmp_stats show.interfaces
+                    show.mfc show.mroutes show.neighbors show.policy show.rp show.rpf], r['methods']
     assert_equal %w[neighbor dr join_prune mroute register assert mrib_unavailable finding mfc spt rpf_missing bsr rp
-                    igmp overflow], r['event_kinds']
+                    igmp policy overflow], r['event_kinds']
+  end
+
+  # policy.spt_switch and show.policy (routescope
+  # docs/design/multicast-sources.md, topic 0): the policy in use, the
+  # file's beside it, and back again.
+  def test_the_spt_policy_changed_and_shown
+    assert_equal({ 'spt_switch' => 'first_packet', 'file' => { 'spt_switch' => 'first_packet' }, 'changed' => false },
+                 call('show.policy')['result'])
+    assert_equal({ 'spt_switch' => 'never', 'was' => 'first_packet', 'file' => 'first_packet' },
+                 call('policy.spt_switch', 'value' => 'never')['result'])
+    assert_equal :never, @core.tree.spt_switch
+    assert_equal({ 'spt_switch' => 'never', 'file' => { 'spt_switch' => 'first_packet' }, 'changed' => true },
+                 call('show.policy')['result'])
+    assert_equal 'first_packet', call('show.configuration')['result']['spt_switch'], 'the file stays the file'
+    call('policy.spt_switch', 'value' => 'first_packet')
+    assert_false call('show.policy')['result']['changed']
+  end
+
+  def test_a_bad_spt_policy_is_refused_and_changes_nothing
+    assert_match(/needs value: first_packet or never/, call('policy.spt_switch')['error'])
+    assert_match(/value is first_packet or never, not "later"/, call('policy.spt_switch', 'value' => 'later')['error'])
+    assert_equal :first_packet, @core.tree.spt_switch
   end
 
   def test_the_shows

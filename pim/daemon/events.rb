@@ -73,6 +73,8 @@ module PIM
       #   only counted);
       # - rp: a group range's RP added, changed, removed or expired, from
       #   the BSR.
+      # - policy: a policy changed while pim4rd runs, by policy.spt_switch:
+      #   the value, the one before and the file's.
       # - igmp: a group joined, left or changed on an interface, a querier
       #   change, an older Query heard, a group's compatibility mode or
       #   the timers in use changed, a group left out by max_groups
@@ -80,7 +82,7 @@ module PIM
       #   igmp in their data.
       # pim4r-sim will pass its own; overflow is always among them.
       KINDS = %i[neighbor dr join_prune mroute register assert mrib_unavailable finding mfc spt rpf_missing bsr rp
-                 igmp overflow].freeze
+                 igmp policy overflow].freeze
       BACKLOG = 2000
       MAX_QUEUE = 10_000
 
