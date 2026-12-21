@@ -114,11 +114,13 @@ class FaultMatrixDoc_Test < Test::Unit::TestCase
   end
 
   def test_the_beside_section_names_each_entry_frr_drops_whole
-    beside = FaultMatrix.load.dig('frr', 'beside')
+    data = FaultMatrix.load
+    beside = data.dig('frr', 'beside')
     assert_equal %w[too_many_prunes mixed_families], beside.keys
+    rendered = FaultMatrix.render(data)
     beside.each do |name, got|
       assert_equal %w[after before], got.keys.sort, name
-      assert_match(/^- `#{name}`: after it, (kept|\*\*lost\*\*); before it, (kept|\*\*lost\*\*)\.$/, section)
+      assert_match(/^- `#{name}`: after it, (kept|\*\*lost\*\*); before it, (kept|\*\*lost\*\*)\.$/, rendered)
     end
   end
 
