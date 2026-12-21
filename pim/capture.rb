@@ -29,7 +29,7 @@ require 'pim/capture/pcap'
 require 'pim/capture/frame'
 
 module PIM
-  # pim4r capture: PIM captured next to a router, one JSON line per
+  # pim4r capture: PIM or IGMP captured next to a router, one JSON line per
   # packet, for routescope's packet pane (routescope
   # docs/design/pim-sm.md, "What routescope's contract asks"):
   #
@@ -38,19 +38,22 @@ module PIM
   #   {"error": "..."}                                          and the exit status is 1
   #
   # --protocol picks the entry of routescope's capture menu: pim, IP
-  # protocol 103. igmp, protocol 2, is the same image's other entry, and
-  # is refused until IGMP is built (igmp.md). With no --protocol it
-  # refuses to start, so a profile that forgot the selector shows it.
+  # protocol 103, or igmp, protocol 2, the same image's other entry
+  # (routescope docs/design/igmp-views.md). Each has its own filter, so
+  # both can run side by side and a packet comes once, under its own.
+  # With no --protocol it refuses to start, so a profile that forgot the
+  # selector shows it.
   #
-  # frame, "pim:RUN:N", names a packet for good: N counts from 1 in this
-  # run, RUN is 64 random bits made at start. routescope runs it in a
+  # frame, "PROTOCOL:RUN:N", "pim:RUN:N" or "igmp:RUN:N", names a packet
+  # for good: N counts from 1 in this run, RUN is 64 random bits made at
+  # start. routescope runs it in a
   # container of its own that shares the router's network namespace:
   # docker run --network container:NODE IMAGE capture -i IFACE --protocol pim.
   #
   # Not loaded by pim4r.rb: the library and the daemon have no use for it.
   module Capture
-    PROTOCOLS = { 'pim' => 'ip proto 103 or ip6 proto 103' }.freeze
-    LATER = { 'igmp' => 'IGMP is not built yet: it comes after PIM-SM (routescope docs/design/igmp.md)' }.freeze
+    # IGMP is IPv4's alone; IPv6's is MLD, in ICMPv6.
+    PROTOCOLS = { 'pim' => 'ip proto 103 or ip6 proto 103', 'igmp' => 'ip proto 2' }.freeze
 
     # Untagged, one VLAN tag, or two, as bfd4r-capture measured.
     def self.filter(proto) = "#{proto} or (vlan and (#{proto} or (vlan and (#{proto}))))"
@@ -66,11 +69,11 @@ module PIM
       argv = argv.drop(1) if argv.first == 'capture'
       opts = { interface: 'eth0', filter: nil, count: nil, file: nil, protocol: nil }
       OptionParser.new do |o|
-        o.banner = 'usage: pim4r capture --protocol pim [-i IFACE] [-r FILE] [-f FILTER] [-c N]'
-        o.on('--protocol NAME', 'pim: what this capture is of; needed') { opts[:protocol] = _1 }
+        o.banner = 'usage: pim4r capture --protocol pim|igmp [-i IFACE] [-r FILE] [-f FILTER] [-c N]'
+        o.on('--protocol NAME', 'pim or igmp: what this capture is of; needed') { opts[:protocol] = _1 }
         o.on('-i', '--interface IFACE', 'where tcpdump captures, eth0 by default') { opts[:interface] = _1 }
         o.on('-r', '--read FILE', 'a pcap file, - for stdin, in place of tcpdump') { opts[:file] = _1 }
-        o.on('-f', '--filter EXPR', "tcpdump's filter, PIM's protocol by default, tagged too") { opts[:filter] = _1 }
+        o.on('-f', '--filter EXPR', "tcpdump's filter, the protocol's by default, tagged too") { opts[:filter] = _1 }
         o.on('-c', '--count N', Integer, 'stop after N packets') { opts[:count] = _1 }
       end.parse!(argv)
       raise ArgumentError, "unexpected #{argv.join(' ')}" unless argv.empty?
@@ -88,12 +91,13 @@ module PIM
                                         link: link, filter: opts[:filter], unit: 'frame', run: run_id,
                                         protocol: opts[:protocol] })
       seq = 0
+      want = opts[:protocol].to_sym
       reader.each do |rec|
-        frame = Frame.new(rec.data, link: link)
-        next if only && !frame.pim?
+        frame = Frame.new(rec.data, link: link, want: want)
+        next if only && frame.protocol != want
 
         seq += 1
-        packet = { seq: seq, frame: "pim:#{run_id}:#{seq}", time: rec.time.utc.iso8601(6), length: rec.length,
+        packet = { seq: seq, frame: "#{want}:#{run_id}:#{seq}", time: rec.time.utc.iso8601(6), length: rec.length,
                    hex: rec.data.unpack1('H*'), link: link }.merge(frame.to_h)
         out.puts JSON.generate(packet: packet)
         break if opts[:count] && seq >= opts[:count]
@@ -111,10 +115,9 @@ module PIM
 
     # The filter's protocol test for --protocol name.
     def selector(name)
-      raise ArgumentError, '--protocol is needed: pim' if name.nil?
-      raise ArgumentError, LATER[name] if LATER.key?(name)
+      raise ArgumentError, '--protocol is needed: pim or igmp' if name.nil?
 
-      PROTOCOLS.fetch(name) { raise ArgumentError, "--protocol #{name}: pim is the one this helper captures" }
+      PROTOCOLS.fetch(name) { raise ArgumentError, "--protocol #{name}: pim and igmp are the ones this helper captures" }
     end
 
     # tcpdump's command. On any, Linux cooked v1 (link type 113).

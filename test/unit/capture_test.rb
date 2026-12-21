@@ -42,11 +42,15 @@ class Capture_Test < Test::Unit::TestCase
     [status, out.string.lines.map { JSON.parse(_1) }]
   end
 
-  def packets(name)
-    status, lines = capture('capture', '--protocol', 'pim', '-r', File.join(FIXTURES, "#{name}.pcap"))
+  def packets(name, protocol: 'pim')
+    status, lines = capture('capture', '--protocol', protocol, '-r', File.join(FIXTURES, "#{name}.pcap"))
     assert_equal 0, status
     lines.drop(1).map { _1['packet'] }
   end
+
+  # The types IGMP carries for other protocols, whose whole line tcpdump
+  # writes and the codec does not (test/unit/igmp/fixtures_test.rb).
+  OTHER_IGMP = ['igmp dvmrp', 'igmp pimv1', 'mtrace', 'mresp'].freeze
 
   def test_the_capture_line_first
     _, lines = capture('--protocol', 'pim', '-r', File.join(FIXTURES, 'frr-pim.pcap'), '-c', '1')
@@ -69,10 +73,37 @@ class Capture_Test < Test::Unit::TestCase
     end
   end
 
+  def test_the_igmp_capture_line
+    _, lines = capture('--protocol', 'igmp', '-r', File.join(FIXTURES, 'igmp.pcap'), '-c', '1')
+    assert_equal({ 'filter' => 'ip proto 2 or (vlan and (ip proto 2 or (vlan and (ip proto 2))))', 'protocol' => 'igmp' },
+                 lines.first['capture'].slice('filter', 'protocol'))
+    assert_equal 'igmp:abcd:1', lines[1]['packet']['frame']
+  end
+
+  # FRR's pimd and Linux hosts at v1, v2 and v3 (test/fixtures/igmp.pcap):
+  # each summary is tcpdump's line, and none sent what a router would
+  # discard. The crafted messages are tcpdump's lines too, but the other
+  # protocols IGMP carries.
+  def test_igmp_reads_as_tcpdump_reads_it
+    { 'igmp' => true, 'igmp-crafted' => false }.each do |name, clean|
+      lines = File.readlines(File.join(FIXTURES, "#{name}.tcpdump.txt"), chomp: true)
+      got = packets(name, protocol: 'igmp')
+      assert_equal lines.size, got.size, name
+      got.zip(lines).each do |p, line|
+        next if OTHER_IGMP.include?(p['summary'])
+
+        assert_equal line, p['summary'], name
+      end
+      assert_equal [], got.flat_map { _1['errors'] }, name if clean
+      assert_equal (1..got.size).map { "igmp:abcd:#{_1}" }, got.map { _1['frame'] }
+    end
+  end
+
   # Every field lies in its frame and in its parent, and a number, or
   # its bits under a mask, is what the octets hold.
   def test_every_field_is_where_the_octets_are
-    %w[frr-pim frr-pim6].flat_map { packets(_1) }.each do |p|
+    (%w[frr-pim frr-pim6].flat_map { packets(_1) } +
+     %w[igmp igmp-crafted].flat_map { packets(_1, protocol: 'igmp') }).each do |p|
       octets = [p['hex']].pack('H*')
       walk = lambda do |fields, lo, hi|
         fields.each do |f|
@@ -103,6 +134,99 @@ class Capture_Test < Test::Unit::TestCase
     inner = pim['children'].find { _1['name'] == 'packet' }
     ip = inner['children'].find { _1['name'] == 'IPv4' }
     assert_match(/\A10\.98\.0\.10 > 239\.1\.1\.1\z/, ip['show'])
+  end
+
+  # An IPv4 frame around an IGMP message, the Router Alert in its header
+  # unless ra: false (RFC 2113; RFC 9776 4).
+  def igmp_frame(message, ra: true, src: '10.96.0.20', dst: '224.0.0.22')
+    igmp = IGMP::Message.new(message).encode
+    opts = ra ? [148, 4, 0, 0].pack('C4') : ''.b
+    ihl = (20 + opts.bytesize) / 4
+    head = [0x40 | ihl, 0xc0, (ihl * 4) + igmp.bytesize, 0, 0, 1, 2, 0].pack('CCnnnCCn') +
+           IPAddr.new(src).hton + IPAddr.new(dst).hton + opts
+    sum = PIM::Codec.checksum(head)
+    head[10, 2] = [sum].pack('n')
+    ("\x01\x00\x5e\x00\x00\x16\x02\x42\x0a\x60\x00\x14\x08\x00".b + head + igmp)
+  end
+
+  def igmp_of(frame)
+    h = Capture::Frame.new(frame, want: :igmp).to_h
+    [h[:fields].find { _1[:name].start_with?('IGMP') }, h]
+  end
+
+  # A v3 Query: its Max Resp Code a float, its S and QRV under their
+  # masks, its QQIC, each source where it is (RFC 9776 4.1).
+  def test_a_v3_query_s_fields
+    field, h = igmp_of(igmp_frame({ type: :query, version: 3, max_resp: 12.8, group: '232.1.1.1', s: true, qrv: 3,
+                                    qqi: 60, sources: ['10.9.9.9', '10.9.9.10'] }, dst: '232.1.1.1'))
+    assert_equal [], h[:errors]
+    k = kids(field)
+    base = 14 + 24
+    assert_equal({ name: 'max resp code', offset: base + 1, length: 1, value: 0x80, show: '12.8 s' }, k['max resp code'])
+    flags = kids(k['Flags, S and QRV'])
+    assert_equal [1, 0x08], flags['S flag'].values_at(:value, :mask)
+    assert_equal [3, 0x07], flags['QRV'].values_at(:value, :mask)
+    assert_equal '60 s', k['QQIC'][:show]
+    assert_equal [2, '10.9.9.10', base + 16], [k['number of sources'][:value], k['source address [2]'][:show],
+                                               k['source address [2]'][:offset]]
+    assert_equal 'igmp query v3 [max resp time 12.8s] [gaddr 232.1.1.1, 2 source(s)]', h[:summary]
+    ip = h[:fields].find { _1[:name] == 'IPv4' }
+    assert_equal 'Router Alert', ip[:children].find { _1[:name] == 'options' }[:show]
+  end
+
+  # A v3 Report's records, each with its type, sources and aux data
+  # (RFC 9776 4.2.5 to 4.2.11), and one whose count lies: what it
+  # promised is an error, its octets "truncated".
+  def test_a_v3_report_s_records
+    report = { type: :report, version: 3, records: [{ type: :to_ex, group: '239.1.1.1' },
+                                                    { type: :allow, group: '232.1.1.1', sources: ['10.9.9.9'],
+                                                      aux: "\x00\x00\x00\x01".b }] }
+    field, h = igmp_of(igmp_frame(report))
+    assert_equal ['aux_data: 4 octets of auxiliary data (RFC 9776 4.2.7, 4.2.11) (ignore_data record 1)'], h[:errors]
+    k = kids(field)
+    assert_equal ['TO_EX 239.1.1.1', 'ALLOW 232.1.1.1'], [k['group record 1'][:show], k['group record 2'][:show]]
+    two = kids(k['group record 2'])
+    assert_equal ['5 ALLOW', '1 words', '10.9.9.9', '00000001'],
+                 [two['record type'][:show], two['aux data len'][:show], two['source address [1]'][:show],
+                  two['auxiliary data'][:value]]
+
+    lying = IGMP::Message.new(report).encode
+    lying.setbyte(7, 3)
+    lying[2, 2] = "\x00\x00".b
+    lying[2, 2] = [IGMP::Codec.checksum(lying)].pack('n')
+    field, errors = Capture.dissect_igmp(lying, base: 38)
+    assert_equal 'group record 3 of 3: needs 8 octets at 70, the message ends at 70', errors.first
+    assert_equal 'IGMP v3 Report', field[:name]
+  end
+
+  # A Report without the Router Alert is what a router notes (RFC 9776
+  # 9.2), and a wrong checksum what it discards; the field says which.
+  def test_igmp_s_findings_with_the_ip_header
+    _, h = igmp_of(igmp_frame({ type: :report, version: 2, group: '239.2.2.2' }, ra: false, dst: '239.2.2.2'))
+    assert_match(/\Ano_router_alert: a v2 Report without the Router Alert/, h[:errors].join)
+    field, h = igmp_of(igmp_frame({ type: :leave, group: '239.2.2.2', checksum: 0xdead }, dst: '224.0.0.2'))
+    assert_match(/\Abad_checksum: checksum 0xdead/, h[:errors].join)
+    assert_equal '0xdead wrong', kids(field)['checksum'][:show]
+  end
+
+  # Each protocol's frame says what it is, whichever capture reads it
+  # (only with -f does one see the other's); a frame of neither is "not"
+  # the one wanted.
+  def test_a_frame_says_what_it_is
+    frame = igmp_frame({ type: :report, version: 2, group: '239.2.2.2' }, dst: '239.2.2.2')
+    assert_equal [:igmp, 'igmp v2 report 239.2.2.2'], Capture::Frame.new(frame).then { [_1.protocol, _1.summary] }
+    pim = [packets('frr-pim').first['hex']].pack('H*')
+    assert_equal :pim, Capture::Frame.new(pim, want: :igmp).protocol
+    udp = frame.dup
+    udp.setbyte(14 + 9, 17)
+    assert_equal [nil, 'not PIM'], Capture::Frame.new(udp).then { [_1.protocol, _1.to_h[:summary]] }
+    assert_equal 'not IGMP', Capture::Frame.new(udp, want: :igmp).to_h[:summary]
+  end
+
+  def test_a_message_too_short_for_its_header
+    field, errors = Capture.dissect_igmp("\x11\x64".b, base: 38)
+    assert_equal ['IGMP header: needs 4 octets at 38, the message ends at 40'], errors
+    assert_equal 'truncated', field[:name]
   end
 
   def fields_of(message)
@@ -251,19 +375,14 @@ class Capture_Test < Test::Unit::TestCase
 
   def test_the_protocol_is_needed
     status, lines = capture('-r', File.join(FIXTURES, 'frr-pim.pcap'))
-    assert_equal [1, '--protocol is needed: pim'], [status, lines.first['error']]
+    assert_equal [1, '--protocol is needed: pim or igmp'], [status, lines.first['error']]
   end
 
-  def test_igmp_is_not_built_yet
-    status, lines = capture('--protocol', 'igmp', '-r', File.join(FIXTURES, 'frr-pim.pcap'))
-    assert_equal 1, status
-    assert_match(/IGMP is not built yet/, lines.first['error'])
-  end
 
   def test_another_protocol_is_refused
     status, lines = capture('--protocol', 'ospf', '-r', File.join(FIXTURES, 'frr-pim.pcap'))
     assert_equal 1, status
-    assert_match(/--protocol ospf: pim is the one/, lines.first['error'])
+    assert_match(/--protocol ospf: pim and igmp are the ones/, lines.first['error'])
   end
 
   def test_a_word_left_over_is_refused

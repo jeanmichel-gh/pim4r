@@ -24,6 +24,7 @@ require 'socket'
 require 'ipaddr'
 require 'pim/capture/field'
 require 'pim/capture/dissect'
+require 'pim/capture/igmp'
 require 'pim/message'
 require 'pim/validation'
 
@@ -31,7 +32,8 @@ module PIM
   module Capture
     # One frame dissected, its layers with their offsets in the frame, as
     # ldp4r's Capture::Frame: Ethernet or Linux cooked capture, IPv4 or
-    # IPv6, then PIM, IP protocol 103 (RFC 7761 4.9). What does not parse
+    # IPv6, then PIM, IP protocol 103 (RFC 7761 4.9), or IGMP, protocol 2
+    # in IPv4 (RFC 9776 4; RFC 2236 2). What does not parse
     # becomes a "truncated" or "data" field, and the reason goes to
     # errors; a frame never raises.
     #
@@ -39,27 +41,38 @@ module PIM
     # addresses the IP header gives, so the pane shows what a router
     # would discard: a wrong checksum, for one. The checks that need a
     # router's own state, its neighbors, its addresses, RP(G) and the SSM
-    # range, are not made: a capture does not know them.
+    # range, are not made: a capture does not know them. IGMP's the same,
+    # with IGMP::Validation as a router's (role :router), told whether the
+    # IPv4 header carried the Router Alert (RFC 2113): the interface's
+    # subnets, the SSM range and the configured version it cannot know.
     class Frame
       # pcap link types: Ethernet, and Linux cooked capture (tcpdump -i any).
       LINKS = { 1 => :ethernet, 113 => :sll }.freeze
 
       attr_reader :summary, :fields, :errors
 
-      def initialize(octets, link: :ethernet)
+      # want: the protocol the capture is of, :pim or :igmp, which names
+      # a frame that is neither. Both are dissected whichever it is.
+      def initialize(octets, link: :ethernet, want: :pim)
         @b = octets.b
+        @want = want
         @fields = []
         @errors = []
         @summary = nil
-        @pim = false
+        @protocol = nil
+        @router_alert = false
         run(link)
       end
 
-      # IP protocol 103 was found.
-      def pim? = @pim
+      # The protocol found: :pim, IP protocol 103, :igmp, 2, or nil.
+      attr_reader :protocol
+
+      def pim? = @protocol == :pim
+
+      def igmp? = @protocol == :igmp
 
       def to_h
-        { summary: @summary || 'not PIM', length: @b.bytesize, fields: @fields, errors: @errors }
+        { summary: @summary || "not #{@want.to_s.upcase}", length: @b.bytesize, fields: @fields, errors: @errors }
       end
 
       private
@@ -147,7 +160,10 @@ module PIM
                 num('TTL', off + 8, 1), num('protocol', off + 9, 1, proto_name(u8(off + 9))),
                 num('header checksum', off + 10, 2, format('0x%04x%s', u16(off + 10), ok ? '' : ' wrong')),
                 f('source', off + 12, 4, hex(off + 12, 4), src), f('destination', off + 16, 4, hex(off + 16, 4), dst)]
-        kids << f('options', off + 20, ihl - 20, hex(off + 20, ihl - 20)) if ihl > 20
+        if ihl > 20
+          @router_alert = router_alert?(off + 20, off + ihl)
+          kids << f('options', off + 20, ihl - 20, hex(off + 20, ihl - 20), @router_alert ? 'Router Alert' : nil)
+        end
         @errors << 'IPv4 header checksum is wrong' unless ok
         @fields << f('IPv4', off, ihl, nil, "#{src} > #{dst}", children: kids)
         ip_end = [off + u16(off + 2), @b.bytesize].min
@@ -171,6 +187,23 @@ module PIM
         ip_end
       end
 
+      # RFC 2113 2.1: the Router Alert option, type 148, length 4. RFC 791:
+      # 0 ends the list, 1 is one octet, any other a type and a length.
+      def router_alert?(off, stop)
+        while off < stop
+          type = u8(off)
+          return false if type.zero?
+          next off += 1 if type == 1
+          return true if type == 148
+
+          len = off + 1 < stop ? u8(off + 1) : 0
+          return false if len < 2
+
+          off += len
+        end
+        false
+      end
+
       def ip6(off)
         IPAddr.new(@b.byteslice(off, 16).unpack('n8').reduce(0) { (_1 << 16) | _2 }, Socket::AF_INET6).to_s
       end
@@ -179,15 +212,33 @@ module PIM
 
       def upper(proto, off, ip_end, src, dst)
         return if off >= ip_end
+        return igmp(off, ip_end, src, dst) if proto == 2 && ipv4_layer?
         return @fields << f('payload', off, ip_end - off, hex(off, ip_end - off)) unless proto == Codec::PROTOCOL
 
-        @pim = true
+        @protocol = :pim
         octets = @b.byteslice(off, ip_end - off)
         field, errs = Capture.dissect(octets, base: off)
         @fields << field
         @errors.concat(errs)
         @summary = field[:show] || "PIM, #{octets.bytesize} octets"
         validate(octets, src, dst)
+      end
+
+      def ipv4_layer? = @fields.last && @fields.last[:name] == 'IPv4'
+
+      def igmp(off, ip_end, src, dst)
+        @protocol = :igmp
+        octets = @b.byteslice(off, ip_end - off)
+        field, errs = Capture.dissect_igmp(octets, base: off)
+        @fields << field
+        @errors.concat(errs)
+        @summary = field[:show] || "IGMP, #{octets.bytesize} octets"
+        return if octets.bytesize < 4
+
+        IGMP::Validation.check(IGMP::Message.new(octets), src: src, dst: dst, router_alert: @router_alert)
+                        .each { @errors << _1.to_s }
+      rescue StandardError => e
+        @errors << "not read: #{e.message}"
       end
 
       # What a router's PIM::Validation finds, by name and reason.

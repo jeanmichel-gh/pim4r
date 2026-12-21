@@ -25,7 +25,7 @@
 root = File.expand_path('..', __dir__)
 $LOAD_PATH.unshift(root) unless $LOAD_PATH.include?(root)
 
-USAGE = "usage: pim4r capture --protocol pim [-i IFACE] [-r FILE] [-f FILTER] [-c N]\n"
+USAGE = "usage: pim4r capture --protocol pim|igmp [-i IFACE] [-r FILE] [-f FILTER] [-c N]\n"
 
 case ARGV.first
 when 'capture'

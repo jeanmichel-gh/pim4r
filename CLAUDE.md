@@ -195,7 +195,7 @@ pim/capture.rb      pim4r capture (docs/capture.md): its options, tcpdump,
                     one JSON line per frame; not loaded by pim4r.rb
 pim/capture/        field.rb, a field's shape; pcap.rb, the pcap reader;
                     frame.rb, Ethernet or Linux cooked, IPv4 or IPv6;
-                    dissect.rb, PIM walked from its octets
+                    dissect.rb, PIM walked from its octets; igmp.rb, IGMP's
 igmp.rb             IGMP alone: require 'igmp'; pim4r.rb loads it too
 igmp/               IGMP (routescope docs/design/igmp.md), knowing nothing of
                     PIM: codec.rb, IGMP::Codec, the checksum and RFC 9776
@@ -942,3 +942,10 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   on until its socket was empty let a sender that never stops hold the
   loop. Each read is now one pass of at most a full queue,
   `SO_RCVBUF / 256 + 1` datagrams, from a measured 964 bytes each.
+  #46 merged as 49c440a.
+- 2026-12-21: the second pim4r part, IGMP in `pim4r capture`: the
+  `igmp` entry, IP protocol 2 under no, one or two VLAN tags; its
+  walker from the octets (RFC 9776 4.1, 4.2; RFC 2236 2), and
+  `IGMP::Validation`'s findings with the IPv4 header's addresses and
+  its Router Alert. FRR's and Linux hosts' 76 packets read as tcpdump
+  4.99 reads them, with no finding.
