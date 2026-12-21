@@ -225,6 +225,78 @@ FRR started after pim4rd missed pim4rd's first General Query and was
 querier too, until the next, 31.25 s later (8.6's Startup Query
 Interval). The tests start pim4rd once FRR's IGMP runs.
 
+### FRR's behaviour
+
+Routescope `docs/design/igmp.md`'s step 7, amendment 1's stage 4: FRR's
+pimd as the IGMP router alone, against what pim4rd is held to. Two
+tests, as root, write it into `docs/fault-matrix.md`'s IGMP section,
+and record without holding FRR to anything:
+
+- `test/matrix/igmp_fault_matrix_frr_test.rb`: FRR's column, each
+  router entry of `IGMP::Fault`'s catalog sent whole to FRR. FRR names
+  no finding, so a cell says which of its counters moved, its state,
+  and its log at informational.
+- `test/matrix/igmp_behaviour_frr_test.rb`: the ten behaviours, with
+  FRR's timers short: a Query Interval of 10 s, a robustness of 2 and a
+  Max Response Time of 5 s. Each interval FRR shows is checked against
+  the one RFC 9776 computes from the timers FRR shows beside it.
+
+FRR's counters count its own kernel's Reports too, for the groups
+pimd joins. The column drops those with iptables; the behaviours cannot,
+since the hosts must hear FRR's Group-Specific Queries, so they count
+what FRR's namespace sends with a rule that drops nothing, and a cell
+gives the totals apart. A behaviour whose message FRR did not count is
+inconclusive, not a finding: `ssm_v2` with no more v2 Reports counted
+than FRR's kernel sent, `old_querier` with no v2 Query. The job's summary shows only what its run measured: it takes
+FRR's two sections out of `docs/fault-matrix.json` first, and a step
+that fails or saves nothing is "not measured in this run".
+
+Both run in CI's `frr-behaviour` job: Mondays, on demand, and on a
+pull request that touches the catalog, the behaviours, the sim or the
+lab. Measured on ospflab, FRR 10.7.1 from its image, 2026-12-21, the
+same in three runs of the column and four of the behaviours, and on
+GitHub's runner. Where FRR differs from what the RFCs lead to:
+
+- A v1 Report makes an INCLUDE group with no source, in v3 mode, so
+  no membership: FRR has no v1 compatibility mode (RFC 9776 7.3.2,
+  Table 12), as `old_v1_host` shows too.
+- A group in v2 mode stays there: 55 s after its hosts spoke v3 again,
+  with 12 of their v3 Reports sent, against an Older Host Present
+  Interval of 25 s (`old_host`).
+- Its Group Membership Interval adds one Query Response Interval, not
+  two, as RFC 9776 8.4 asks since it took in RFC 3376's Erratum 6725
+  (9776's Appendix C): 25 s where the RFC gives 30 s with the
+  behaviours' timers, 185 s for 190 s with a querier's robustness 3
+  and Query Interval 60 s, and 260 s for 270 s with FRR's defaults
+  (`silent_leave`, `slow_querier`). A group whose hosts went silent
+  goes at FRR's 25 s.
+- A General Query of the other version is not heard: FRR warns, as
+  RFC 9776 7.3.1 asks, "Recv IGMP query v2 from 10.1.0.9 on veth0 but
+  we are using v3", and stays querier, where 6.6.2 elects the lower
+  address of any General Query (`old_querier`, `newer_querier`).
+- A Query's QQIC of 0 leaves FRR's own Query Interval, 60 s, where RFC
+  9776 4.1.7 takes the default, 125 s (`qqi_zero`).
+- After a lower querier with a QQI of 125 s stops, FRR is querier
+  again in 22.4 to 22.7 s, its own Other Querier Present Interval, while
+  it shows 252.5 s, the interval from the QQI it took (RFC 9776 4.1.7,
+  8.5; `lower_querier`).
+
+Where the RFC leaves it to the receiver, FRR chose otherwise than
+pim4rd: a Report or Query whose count runs past its end is ignored
+whole, and a Report from an address on none of its subnets is dropped,
+with nothing logged at informational, RFC 9776 9.2's first defence
+(`off_subnet_source`). A Group-and-Source-Specific Query from a lower
+address elects it, where 6.6.2 names a General Query, both in the
+column and under `query_storm`; in the column it lowers no source,
+under the storm FRR lowers the listed source to 1 s and keeps it as
+the hosts answer.
+
+Two things learned of FRR 10.7.1's configuration on the way:
+`query-max-response-time` is in tenths of a second, though its help
+says seconds (5 gave 500 ms); and a Query Interval not above the Max
+Response Time in force is refused, so the Max Response Time goes
+first.
+
 ## The fault catalog
 
 `IGMP::Fault` (`igmp/fault.rb`) is IGMP's catalog of crafted messages,
