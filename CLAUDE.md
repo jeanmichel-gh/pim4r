@@ -612,11 +612,11 @@ joins.
 | 6. `Fault`, `Behaviour`, the functional tier with the property test | In parts: 6a `Fault`, `docs/fault.md`, #25; 6b `Behaviour`, `docs/behaviour.md`, #26; 6c the BSR election on `CoreNet` and the property test, `docs/functional.md`, #27 |
 | 7. `pim4r-sim` and the fault matrix against `pim4rd` | Built, #28: 7a `pim4r-sim`, `docs/sim.md`; 7b the fault matrix against `pim4rd`, `docs/fault-matrix.md` |
 | 8. routescope: the integration, then its views | Built: 8a the image, `pim4r` and `pim4r-capture`, #30; 8b `develop-pim4r` into `master`, #31; 8c routescope's pin, checkout and images, routescope #615; the views, routescope `docs/design/pim-views.md`, #618 and #644 |
-| `develop-pim4r` into `master` | Done six times, a seventh open: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info`; #45, IGMP's steps 1 to 4; #48, IGMP step 5's pim4r parts, #46 and #47; #51, IGMP's step 7, FRR's behaviour, #50; #56, the SPT policy while pim4rd runs, #54 and #55; #58, PIM's step 10, FRR's behaviour, #53 |
+| `develop-pim4r` into `master` | Done seven times: #31, the first version; #34, with #33's `pim4r-flow` and `pim4r-sim`'s `GET /api/info`; #45, IGMP's steps 1 to 4; #48, IGMP step 5's pim4r parts, #46 and #47; #51, IGMP's step 7, FRR's behaviour, #50; #56, the SPT policy while pim4rd runs, #54 and #55; #58, PIM's step 10, FRR's behaviour, #53, merged as c88c15b |
 | 9. pim-lab and pim-frr | Built in routescope #644, in its CI's lanes when touched |
 | IGMP, `igmp.md`'s steps 1 to 4 | In parts: 1 the codec, `IGMP::Validation` and the catalog, #35; 2 `Querier`, `Group`, `Router` and `Host` on a manual clock, #36; 3 IGMP in `pim4rd`, with the wire checks against Linux hosts and FRR and the mixed-vendor forwarding test, #37; 4 in four: 4a `IGMP::Fault`, the catalog, #38; 4b `pim4r-sim`'s IGMP API, its hosts and its faults, #40; 4c the fault matrix against `pim4rd`, #41; 4d `IGMP::Behaviour`, `/api/igmp/behave` and each behaviour against a `Router`, #42; 4e the receiver LANs with `PIM::Tree` and the property with losses, #43 |
 | IGMP, `igmp.md`'s step 7: FRR's behaviour | Built, #50: FRR's column of IGMP's fault matrix and FRR against the ten behaviours, `test/matrix/igmp_fault_matrix_frr_test.rb` and `igmp_behaviour_frr_test.rb`, in CI's `frr-behaviour` job; `docs/igmp.md`, "FRR's behaviour" |
-| 10. FRR's behaviour: its column of the fault matrix | Built, #53: FRR's column of PIM's fault matrix, `test/matrix/fault_matrix_frr_test.rb`, in CI's `frr-behaviour` job; `docs/fault-matrix.md`; into `master` by #58 |
+| 10. FRR's behaviour: its column of the fault matrix | Built, #53: FRR's column of PIM's fault matrix, `test/matrix/fault_matrix_frr_test.rb`, in CI's `frr-behaviour` job; `docs/fault-matrix.md`; in `master` by #58, merged as c88c15b |
 | routescope's multicast bench, topic 0: the SPT policy while pim4rd runs | Built, #54: `policy.spt_switch` and `show.policy`, a `policy` event, `docs/daemon.md`, "The SPT policy while it runs"; routescope `docs/design/multicast-sources.md`, approved 2026-12-21. Checked on a fork of pim-lab: held, delivered on the RP tree; allowed, l1's RPF to r2; set back, both last-hop routers on their file's policy. In `master` by #56, merged as 8d2cc32 |
 
 Later, each with its own design: IPv6 with MLD, BSR's scoped zones,
@@ -1032,3 +1032,7 @@ Anycast RP and MSDP, PIM as a BFD client, and MVPN in bgp4rd.
   `master` opened as #58, with #53, a seventh time. Rule 8's rebase is
   not done, as for #45, #48, #51 and #56: `master`'s six merges are not
   on `develop-pim4r`, and the merge's tree is `develop-pim4r`'s own.
+- 2026-12-22: #59 merged as dd10197, then #58 as c88c15b, every check
+  green on dd10197. PIM-SM's ten steps and IGMP's seven are on
+  `master`. routescope's pin stays at 8d2cc32: #53 adds only tests and
+  documents.
