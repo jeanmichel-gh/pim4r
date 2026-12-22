@@ -13,7 +13,7 @@ sudo env "PATH=$PATH" PIM4R_MATRIX_DOC=1 bundle exec ruby -I. test/matrix/fault_
 ```
 
 - pim4rd: `test/matrix/fault_matrix_test.rb`, 2026-12-16, Linux 7.0.0-43-generic, pim4r 0.1.0, Ruby 3.3.8.
-- FRR pimd: not run; step 10.
+- FRR pimd: `test/matrix/fault_matrix_frr_test.rb`, 2026-12-21, Linux 7.0.0-48-generic, quay.io/frrouting/frr:10.7.1 quay.io/frrouting/frr@sha256:e995beaa50fdc9edb35eadcfefa29b7f062cc06f2b812613789b68fa541554d2, FRRouting 10.7.1_git; pim4r 0.1.0, Ruby 3.3.8.
 
 pim4r-sim (`docs/sim.md`) and the receiver run in two network
 namespaces joined by a veth pair. The receiver is 10.1.0.1 and the
@@ -44,35 +44,72 @@ changes what a cell reads. A Hello makes a neighbor, a Join(*,G) makes
 10.99.0.8 once that address is in the receiver's file, and a C-RP-Adv
 joins a BSR's C-RP set.
 
+FRR's column is measured the same way, with FRR's pimd as the
+receiver at 10.1.0.1 and its PIM on veth0 made again for each entry.
+FRR reports no findings, so its cell names the counters of
+`show ip pim interface traffic` that moved (FRR counts a C-RP-Adv in
+`bsmRx`), "nothing counted" where FRR dropped the message, its state from
+`show ip pim neighbor`, `upstream`, `join`, `rp-info` and `bsr rp-info`,
+and whether the sim received a Register-Stop. 10.99.0.8 is a local
+route in FRR's namespace, not an address of an interface, so the
+kernel delivers to it and FRR does not take it as its own, as
+pim4rd's column has it. FRR's cell is judged as pim4rd's is, by the
+catalog's action, with "nothing counted" for discarded; an outcome
+the RFC allows, or leaves to the receiver, that is not pim4rd's says
+"not pim4rd's outcome". FRR's column records, and holds nothing.
+
 A cell in bold differs from what the RFC expects. "record" means the
 RFC does not say what a receiver does: the matrix records it.
 
 | Case | What | RFC expects | pim4rd | FRR pimd |
 | --- | --- | --- | --- | --- |
-| `bad_checksum` | a Hello whose checksum is 0x1234 | discard (7761 4.9) | bad_checksum, discarded; state unchanged | not measured |
-| `register_checksum_whole` | a Register whose checksum covers the whole message, not the header alone | accept (7761 4.9.3) | register_checksum_whole; state unchanged; Register-Stop sent | not measured |
-| `bad_version` | a Hello of PIM version 1 | discard (7761 4.9) | bad_version, discarded; state unchanged | not measured |
-| `unknown_type` | message type 6, PIM-DM's Graft | discard (7761 4.9) | unknown_type, discarded; state unchanged | not measured |
-| `wrong_destination` | a Hello to the receiver's own address | discard (7761 4.9) | wrong_destination, discarded; state unchanged | not measured |
-| `bad_length` | an Assert of one octet | record (7761 4.9, 4.9.2, 4.9.5) | bad_length, discarded; state unchanged | not measured |
-| `option_overrun` | a Hello whose Holdtime option says 9 octets, with 2 there | record (7761 4.9, 4.9.2, 4.9.5) | bad_length; state changed | not measured |
-| `not_a_neighbor` | a Join/Prune from a router with no Hello state | discard (7761 4.3.1, 4.6; RFC 5059 3.1.3) | not_a_neighbor, discarded; state unchanged | not measured |
-| `rp_mismatch` | a Join(*,G) toward an RP that is not RP(G) | ignore the entry (7761 4.5.1) | rp_mismatch; state unchanged | not measured |
-| `register_not_for_me` | a Register to an address that is not the receiver's | discard, no Register-Stop (7761 4.4.2) | no finding; state unchanged | not measured |
-| `register_not_rp` | a Register to the receiver, which is not RP(G) | a Register-Stop (7761 4.4.2) | register_not_rp; state unchanged; Register-Stop sent | not measured |
-| `ssm_shared_tree` | a Join(*,G) for an SSM group | ignore the entry (7761 4.8.1) | ssm_shared_tree; state unchanged | not measured |
-| `ssm_register` | a Register of a packet to an SSM group | a Register-Stop (7761 4.8.1) | ssm_register; state unchanged; Register-Stop sent | not measured |
-| `too_many_prunes` | a Join/Prune whose Number of Pruned Sources is 5, with 1 there | use what is there (7761 4.9.5) | too_many_prunes; state unchanged | not measured |
-| `deprecated_option` | a Hello with option 18 | ignore it, use the message (7761 4.9.2) | deprecated_option; state changed | not measured |
-| `border_bit` | a Register with the Border bit | ignore it, use the message (7761 4.9.3) | border_bit; state unchanged; Register-Stop sent | not measured |
-| `bad_source_mask` | a Join(S,G) with a source mask of 24 | discard (7761 4.9.1) | bad_source_mask, discarded; state unchanged | not measured |
-| `wildcard_without_rpt` | a Join with the WC bit and not the RPT bit | record (7761 4.9.1) | wildcard_without_rpt; state unchanged | not measured |
-| `mixed_families` | a Join/Prune to an IPv4 neighbor for an IPv6 group and source | ignore the entry (7761 4.9.5) | mixed_families; state unchanged | not measured |
-| `undefined_combination` | a Join(*,G) and a Prune(*,G) for one group | record (7761 4.9.5.1) | undefined_combination; state unchanged | not measured |
-| `null_register_checksum` | a Null-Register whose header's checksum is wrong | discard (7761 4.9.3) | null_register_checksum, discarded; state unchanged | not measured |
-| `crp_no_prefix` | a C-RP-Adv with Prefix Count 0 | record (5059 4.2) | crp_no_prefix; state changed | not measured |
+| `bad_checksum` | a Hello whose checksum is 0x1234 | discard (7761 4.9) | bad_checksum, discarded; state unchanged | nothing counted; state unchanged |
+| `register_checksum_whole` | a Register whose checksum covers the whole message, not the header alone | accept (7761 4.9.3) | register_checksum_whole; state unchanged; Register-Stop sent | counted registerRx, registerStopTx; state changed; Register-Stop sent; not pim4rd's outcome |
+| `bad_version` | a Hello of PIM version 1 | discard (7761 4.9) | bad_version, discarded; state unchanged | nothing counted; state unchanged |
+| `unknown_type` | message type 6, PIM-DM's Graft | discard (7761 4.9) | unknown_type, discarded; state unchanged | nothing counted; state unchanged |
+| `wrong_destination` | a Hello to the receiver's own address | discard (7761 4.9) | wrong_destination, discarded; state unchanged | nothing counted; state unchanged |
+| `bad_length` | an Assert of one octet | record (7761 4.9, 4.9.2, 4.9.5) | bad_length, discarded; state unchanged | nothing counted; state unchanged |
+| `option_overrun` | a Hello whose Holdtime option says 9 octets, with 2 there | record (7761 4.9, 4.9.2, 4.9.5) | bad_length; state changed | counted helloRx; state unchanged; not pim4rd's outcome |
+| `not_a_neighbor` | a Join/Prune from a router with no Hello state | discard (7761 4.3.1, 4.6; RFC 5059 3.1.3) | not_a_neighbor, discarded; state unchanged | nothing counted; state unchanged |
+| `rp_mismatch` | a Join(*,G) toward an RP that is not RP(G) | ignore the entry (7761 4.5.1) | rp_mismatch; state unchanged | counted joinRx; state unchanged |
+| `register_not_for_me` | a Register to an address that is not the receiver's | discard, no Register-Stop (7761 4.4.2) | no finding; state unchanged | nothing counted; state unchanged |
+| `register_not_rp` | a Register to the receiver, which is not RP(G) | a Register-Stop (7761 4.4.2) | register_not_rp; state unchanged; Register-Stop sent | counted registerRx, registerStopTx; state unchanged; Register-Stop sent |
+| `ssm_shared_tree` | a Join(*,G) for an SSM group | ignore the entry (7761 4.8.1) | ssm_shared_tree; state unchanged | counted joinRx; state unchanged |
+| `ssm_register` | a Register of a packet to an SSM group | a Register-Stop (7761 4.8.1) | ssm_register; state unchanged; Register-Stop sent | counted registerRx, registerStopTx; state changed; Register-Stop sent; not pim4rd's outcome |
+| `too_many_prunes` | a Join/Prune whose Number of Pruned Sources is 5, with 1 there | use what is there (7761 4.9.5) | too_many_prunes; state unchanged | **nothing counted; state unchanged; not the outcome expected** |
+| `deprecated_option` | a Hello with option 18 | ignore it, use the message (7761 4.9.2) | deprecated_option; state changed | counted helloRx; state changed |
+| `border_bit` | a Register with the Border bit | ignore it, use the message (7761 4.9.3) | border_bit; state unchanged; Register-Stop sent | counted registerRx, registerStopTx; state changed; Register-Stop sent; not pim4rd's outcome |
+| `bad_source_mask` | a Join(S,G) with a source mask of 24 | discard (7761 4.9.1) | bad_source_mask, discarded; state unchanged | nothing counted; state unchanged |
+| `wildcard_without_rpt` | a Join with the WC bit and not the RPT bit | record (7761 4.9.1) | wildcard_without_rpt; state unchanged | counted joinRx; state unchanged |
+| `mixed_families` | a Join/Prune to an IPv4 neighbor for an IPv6 group and source | ignore the entry (7761 4.9.5) | mixed_families; state unchanged | **nothing counted; state unchanged; not the outcome expected** |
+| `undefined_combination` | a Join(*,G) and a Prune(*,G) for one group | record (7761 4.9.5.1) | undefined_combination; state unchanged | counted joinRx, pruneRx; state unchanged |
+| `null_register_checksum` | a Null-Register whose header's checksum is wrong | discard (7761 4.9.3) | null_register_checksum, discarded; state unchanged | **counted registerRx, registerStopTx; state changed; Register-Stop sent; not the outcome expected** |
+| `crp_no_prefix` | a C-RP-Adv with Prefix Count 0 | record (5059 4.2) | crp_no_prefix; state changed | counted bsmRx; state unchanged; not pim4rd's outcome |
 
-Every receiver run does what the RFC expects in every case it was given.
+Differs from the RFC: FRR pimd on `too_many_prunes`, FRR pimd on `mixed_families`, FRR pimd on `null_register_checksum`.
+
+## A valid Join beside an entry FRR drops
+
+Each entry whose action keeps the rest of the message, sent with a valid
+Join(*,239.2.2.2) in the same Join/Prune, after the bad group and before
+it; whether FRR's pimd made the Join's state.
+
+- `too_many_prunes`: after it, **lost**; before it, kept.
+- `mixed_families`: after it, **lost**; before it, kept.
+
+## What FRR logged of PIM's catalog
+
+FRR's pimd, at informational, for each entry that it logged:
+
+- `unknown_type`: "pim_parse_addr_ucast_prefix: unicast address encoding overflow: left=0 needed=3"; "pim_graft_recv: pim_parse_addr_ucast() failure: from 10.1.0.9 on veth0".
+- `wrong_destination`: "pim_pim_packet: Ignoring Pkt. Unexpected IP destination 10.1.0.1 for HELLO (Expected: all_pim_routers_addr) from 10.1.0.9"; "pim_pim_packet: Ignoring Pkt. Unexpected IP destination 10.1.0.1 for HELLO (Expected: all_pim_routers_addr) from 10.1.0.9".
+- `bad_length`: "pim_parse_addr_group: group address encoding overflow: left=1 needed=4"; "pim_assert_recv: pim_parse_addr_group() failure: from 10.1.0.9 on veth0".
+- `rp_mismatch`: "recv_join: Specified RP(10.99.0.8) in join is different than our configured RP(10.1.0.1)".
+- `ssm_shared_tree`: "recv_join: Specified Group(232.1.1.1) in join is now in SSM, not allowed to create PIM state".
+- `too_many_prunes`: "pim_joinprune_recv: short prune buffer for source list: size=1 minimum=5 from 10.1.0.9 on veth0".
+- `deprecated_option`: "PIM NEIGHBOR UP: neighbor 10.1.0.9 on interface veth0".
+- `bad_source_mask`: "pim_parse_addr_source: IP bad source address mask: 24".
+- `mixed_families`: "pim_parse_addr_group: unknown group address encoding family=2 mask_len=128 from".
 
 ## IGMP
 

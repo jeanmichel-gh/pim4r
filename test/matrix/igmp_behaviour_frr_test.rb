@@ -22,7 +22,7 @@
 
 require 'test/unit'
 require_relative '../support/fault_matrix'
-require_relative 'frr_igmp_lab'
+require_relative 'frr_sim_lab'
 
 # FRR's pimd against IGMP::Behaviour's ten scripts (routescope
 # docs/design/igmp.md, step 7): FRR the router alone on a LAN with
@@ -44,7 +44,7 @@ require_relative 'frr_igmp_lab'
 # set, shutdown writes the rows into docs/fault-matrix.json, under
 # "igmp", and renders docs/fault-matrix.md again.
 class IgmpBehaviourFrr_Test < Test::Unit::TestCase
-  include FrrIgmpLab
+  include FrrSimLab
 
   # The Max Response Time before the Query Interval: FRR refuses a Query
   # Interval not above the Max Response Time in force, 10 s by default.

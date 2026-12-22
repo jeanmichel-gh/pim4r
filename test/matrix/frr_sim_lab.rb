@@ -26,30 +26,35 @@ require 'tmpdir'
 require 'pim4r'
 require_relative '../interop/frr_ns'
 
-# The lab of FRR's IGMP column and behaviours (routescope
-# docs/design/igmp.md, step 7): FRR's pimd with IGMP on veth0, and
-# exe/pim4r-sim on the other end, each in a network namespace.
+# The lab of FRR's columns of the fault matrix and its IGMP behaviours
+# (routescope docs/design/pim-sm.md's step 10, igmp.md's step 7): FRR's
+# pimd on veth0, and exe/pim4r-sim on the other end, each in a network
+# namespace.
 #
-#   f veth0 10.1.0.20 (FRR pimd, IGMP) -- veth0 10.1.0.9 s (pim4r-sim)
+#   f veth0 10.1.0.20 (FRR pimd) -- veth0 10.1.0.9 s (pim4r-sim)
 #
-# FRR as test/interop/lab.rb picks it: natively, or from
-# PIM4R_FRR_IMAGE. Its log at informational, read by said.
-module FrrIgmpLab
+# PIM's column puts FRR at 10.1.0.1, where pim4rd's is. FRR as
+# test/interop/lab.rb picks it: natively, or from PIM4R_FRR_IMAGE. Its
+# log at informational, read by said.
+module FrrSimLab
   F = '10.1.0.20'
   SIM = '10.1.0.9'
   API = '127.0.0.1:18083'
 
-  # FRR's lab up: its IGMP on veth0 with lines, the link with mask, and
-  # pim4r-sim. prefix names the namespaces.
-  def start_frr_lab(prefix, lines, mask: 24)
+  # FRR's lab up: FRR at address with lines on veth0 and global before
+  # them, the link with mask, the block's setup of the namespaces, and
+  # pim4r-sim. prefix names the namespaces. With IGMP on, it waits for
+  # FRR's IGMP on veth0.
+  def start_frr_lab(prefix, lines, mask: 24, address: F, global: [])
     @net = Netns.new(prefix)
-    @frr = FrrNs.new(@net, :f, [FrrNs.log_line(@net, :f)], veth0: lines)
-    @net.link(:f, 'veth0', "#{F}/#{mask}", :s, 'veth0', "#{SIM}/#{mask}")
-    @sim_log = File.join(Dir.mktmpdir('pim4r-igmp-frr'), 'sim.log')
+    @frr = FrrNs.new(@net, :f, [FrrNs.log_line(@net, :f), *global], veth0: lines)
+    @net.link(:f, 'veth0', "#{address}/#{mask}", :s, 'veth0', "#{SIM}/#{mask}")
+    yield if block_given?
+    @sim_log = File.join(Dir.mktmpdir('pim4r-frr'), 'sim.log')
     @sim = Process.spawn('ip', 'netns', 'exec', @net.name(:s), RbConfig.ruby, '-I', Netns::ROOT,
                          "#{Netns::ROOT}/exe/pim4r-sim", '--api', API, '--debug', %i[out err] => @sim_log)
     wait_for(30, 'pim4r-sim') { sim('/api/status') rescue nil }
-    wait_for(20, "FRR's IGMP on veth0") { iface&.fetch('querier', nil) }
+    wait_for(20, "FRR's IGMP on veth0") { iface&.fetch('querier', nil) } if lines.include?('ip igmp')
   end
 
   def stop_frr_lab
@@ -110,9 +115,12 @@ module FrrIgmpLab
 
   def diagnostics
     "pim4r-sim:\n#{File.exist?(@sim_log.to_s) ? File.read(@sim_log).lines.last(20).join : ''}\n" \
-      "FRR's IGMP:\n#{@frr&.text('show ip igmp interface')}#{@frr&.text('show ip igmp groups')}\n" \
+      "FRR:\n#{@frr ? frr_shows.map { @frr.text(_1) }.join : ''}\n" \
       "FRR's log:\n#{@frr ? said[-3000..] || said : ''}"
   end
+
+  # What diagnostics shows of FRR; a test may name its own.
+  def frr_shows = ['show ip igmp interface', 'show ip igmp groups']
 
   # What FRR's pimd logged, at informational: its warnings.
   def said = @frr.said('frr.log')

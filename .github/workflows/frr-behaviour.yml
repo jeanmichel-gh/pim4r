@@ -1,9 +1,10 @@
 name: frr-behaviour
 
 # FRR's behaviour, stage 4 of routescope's protocol-conventions.md
-# amendment 1 (routescope docs/design/igmp.md's step 7): FRR's pimd as
-# the IGMP router under test, its column of IGMP's fault matrix and the
-# behaviours, as ldp4r's frr-behaviour job runs FRR's ldpd.
+# amendment 1: FRR's pimd as the router under test, its column of PIM's
+# fault matrix (routescope docs/design/pim-sm.md's step 10), and its
+# column of IGMP's with the behaviours (igmp.md's step 7), as ldp4r's
+# frr-behaviour job runs FRR's ldpd.
 #
 # Not on every pull request:
 # - it measures FRR, not pim4rd, so a change moves it only through the
@@ -11,8 +12,8 @@ name: frr-behaviour
 # - it records, and holds nothing: a cell that differs from the RFC is
 #   in bold, not a failure; it fails only when the lab cannot be set
 #   up, or a script cannot start;
-# - it takes about 6 minutes, measured on ospflab: the column 186 s,
-#   the behaviours 156 s.
+# - it takes about 9 minutes, measured on ospflab: PIM's column about
+#   180 s, IGMP's 186 s, the behaviours 156 s.
 # So: Mondays at 05:00 UTC, on demand, and on a pull request that
 # touches those paths.
 on:
@@ -22,12 +23,14 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - pim/fault.rb
       - igmp/fault.rb
       - igmp/behaviour.rb
       - pim/sim/**
       - test/interop/lab.rb
       - test/interop/frr_ns.rb
-      - test/matrix/frr_igmp_lab.rb
+      - test/matrix/frr_sim_lab.rb
+      - test/matrix/fault_matrix_frr_test.rb
       - test/matrix/igmp_fault_matrix_frr_test.rb
       - test/matrix/igmp_behaviour_frr_test.rb
       - test/support/fault_matrix.rb
@@ -39,9 +42,9 @@ concurrency:
 
 jobs:
   frr:
-    name: FRR's IGMP column and the behaviours (root, FRR 10.7.1)
+    name: FRR's PIM and IGMP columns and the behaviours (root, FRR 10.7.1)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       # A released FRR, by tag; the digest is printed below (rule 5).
       PIM4R_FRR_IMAGE: quay.io/frrouting/frr:10.7.1
@@ -60,14 +63,20 @@ jobs:
       # this run measured.
       - name: FRR's sections left out of docs/fault-matrix.json
         run: >-
-          ruby -rjson -e 'd = JSON.parse(File.read(ARGV[0])); d["igmp"]&.delete("frr"); d["igmp"]&.delete("frr_behaviours");
+          ruby -rjson -e 'd = JSON.parse(File.read(ARGV[0])); d.delete("frr"); d["igmp"]&.delete("frr"); d["igmp"]&.delete("frr_behaviours");
           File.write(ARGV[0], JSON.pretty_generate(d) + "\n")' docs/fault-matrix.json
+      - name: FRR's column of PIM's fault matrix, as root
+        id: pim
+        run: >-
+          sudo env "PATH=$PATH" PIM4R_FRR=image PIM4R_REQUIRE_FRR=1 PIM4R_MATRIX_DOC=1 PIM4R_FRR_IMAGE="$PIM4R_FRR_IMAGE"
+          bundle exec ruby -I. test/matrix/fault_matrix_frr_test.rb
+      # Measured also when the step before failed: each is apart.
       - name: FRR's column of IGMP's fault matrix, as root
         id: column
+        if: ${{ !cancelled() }}
         run: >-
           sudo env "PATH=$PATH" PIM4R_FRR=image PIM4R_REQUIRE_FRR=1 PIM4R_MATRIX_DOC=1 PIM4R_FRR_IMAGE="$PIM4R_FRR_IMAGE"
           bundle exec ruby -I. test/matrix/igmp_fault_matrix_frr_test.rb
-      # Measured also when the column failed: the two are apart.
       - name: FRR against IGMP's behaviours, as root
         id: behaviours
         if: ${{ !cancelled() }}
@@ -79,9 +88,11 @@ jobs:
       - name: What this run measured
         if: always()
         env:
+          PIM: ${{ steps.pim.outcome }}
           COLUMN: ${{ steps.column.outcome }}
           BEHAVIOURS: ${{ steps.behaviours.outcome }}
         run: >-
-          bundle exec ruby -I. -e 'require "./test/support/fault_matrix";
-          print FaultMatrix::Igmp.frr_summary(FaultMatrix.load, column: ENV["COLUMN"], behaviours: ENV["BEHAVIOURS"])'
+          bundle exec ruby -I. -e 'require "./test/support/fault_matrix"; d = FaultMatrix.load;
+          print FaultMatrix.frr_summary(d, column: ENV["PIM"]), "\n";
+          print FaultMatrix::Igmp.frr_summary(d, column: ENV["COLUMN"], behaviours: ENV["BEHAVIOURS"])'
           >> "$GITHUB_STEP_SUMMARY"
