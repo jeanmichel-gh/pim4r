@@ -2,21 +2,8 @@
 # All rights reserved.
 # See LICENSE.txt for permissions.
 #
-#
 # This file is part of PIM4R.
-#
-# PIM4R is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# PIM4R is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with PIM4R.  If not, see <http://www.gnu.org/licenses/>.
+# SPDX-License-Identifier: BSD-2-Clause
 
 # pim4r in a container: pim4rd, pim4r-cli, pim4r-sim and pim4r-flow,
 # and Ruby for the one-line API clients routescope runs here.
@@ -46,10 +33,10 @@ FROM ruby:${RUBY_VERSION}-slim AS base
 LABEL org.opencontainers.image.title="pim4r" \
       org.opencontainers.image.description="PIM-SM in Ruby: a router and an injector, for routing labs and protocol tests" \
       org.opencontainers.image.source="https://github.com/jeanmichel-gh/pim4r" \
-      org.opencontainers.image.licenses="GPL-3.0-or-later"
+      org.opencontainers.image.licenses="BSD-2-Clause"
 
 WORKDIR /app
-COPY pim4r.rb igmp.rb pim4r.gemspec LICENSE.txt COPYING README.md ./
+COPY pim4r.rb igmp.rb pim4r.gemspec LICENSE.txt README.md ./
 COPY pim/ pim/
 COPY igmp/ igmp/
 COPY exe/ exe/
