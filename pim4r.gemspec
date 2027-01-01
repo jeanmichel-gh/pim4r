@@ -8,7 +8,7 @@ Gem::Specification.new do |s|
   s.description = 'A pure Ruby library to build, parse and send PIM-SM messages (RFC 7761) and ' \
                   "BSR's (RFC 5059), valid or not, for routing labs and protocol tests."
   s.homepage = 'https://github.com/jeanmichel-gh/pim4r'
-  s.license = 'GPL-3.0-or-later'
+  s.license = 'BSD-2-Clause'
   s.require_paths = ['.']
   s.bindir = 'exe'
   s.executables = %w[pim4rd pim4r-cli pim4r pim4r-sim pim4r-flow]
